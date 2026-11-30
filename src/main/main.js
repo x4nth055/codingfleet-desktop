@@ -97,9 +97,9 @@ const log = createLog(path.join(app.getPath('userData'), 'logs'), { echo: !app.i
 const crashes = createCrashes({ log });
 crashes.watch(() => win);
 // Updates from the project's releases, for an installed build (updater.js).
-// Automatic checks only once the user has said yes (state.autoUpdate === true):
-// the app contacts nothing on its own that the user did not ask for.
-const updates = createUpdater({ log, send: (channel, payload) => send(channel, payload), enabled: () => state.autoUpdate === true });
+// Automatic checks unless the user turned them off (state.autoUpdate === false):
+// a copy nobody answered for would otherwise stay on an old version for good.
+const updates = createUpdater({ log, send: (channel, payload) => send(channel, payload), enabled: () => state.autoUpdate !== false });
 // Applies to this process only; never written to the saved state.
 const PERMISSION_OVERRIDE = flag('shot-permission');
 

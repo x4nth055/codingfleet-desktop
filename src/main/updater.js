@@ -2,8 +2,8 @@
 // Updates: checked at start and every six hours, downloaded in the background,
 // installed when the user restarts — never while they work unless they ask.
 //
-// With "Update automatically" off the app does not even check on its own: it
-// contacts GitHub only when the user presses "Check now".
+// On unless the user turns "Update automatically" off. Off, the app does not
+// even check on its own: it contacts GitHub only when the user presses "Check now".
 //
 // Only an installed build updates itself. A development run has nothing to
 // replace, and the portable .exe cannot replace itself: both say so in the log

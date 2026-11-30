@@ -251,9 +251,10 @@ function renderUpdateRow(row) {
   }
 }
 
-// Asked once: the app checks for updates by itself only after a yes, so it
-// never contacts the update server unless the user asked it to.
-async function askAboutUpdates() {
+// Said once: the app keeps itself up to date unless told not to, and the way
+// out is one click from here. Until one of the two buttons is pressed nothing
+// is saved, so a notice another banner replaced comes back at the next start.
+async function tellAboutUpdates() {
   if (S.init.state.autoUpdate !== undefined || typeof cf.updateStatus !== 'function') return;
   let status = null;
   try { status = await call(cf.updateStatus); } catch { return; }
@@ -263,10 +264,14 @@ async function askAboutUpdates() {
     cf.setState({ autoUpdate: on });
     hideBanner();
   };
-  showBanner('Check for new versions of CodingFleet automatically? The app would ask GitHub every few '
-    + 'hours, and download updates to install when you restart. You can change this in Preferences.', [
-    { label: 'Yes, keep it up to date', run: () => answer(true) },
-  ], { label: 'No', run: () => answer(false) });
+  // A Mac app without a Developer ID signature only finds out; it cannot install.
+  const what = status.manual
+    ? 'tells you when one is out'
+    : 'downloads them to install when you restart';
+  showBanner(`CodingFleet keeps itself up to date: it asks GitHub for new versions every few hours and ${what}. `
+    + 'You can change this in Preferences.', [
+    { label: 'Turn off', run: () => answer(false) },
+  ], { label: 'OK', run: () => answer(true) });
 }
 
 // The app stopped unexpectedly since the window last loaded. Nothing is sent
@@ -317,10 +322,10 @@ async function boot() {
   if (S.init.openSession) await selectSession(S.init.openSession);
   else if (S.init.openFolder) newSessionIn(S.init.openFolder);
   else if (restore && S.sessions.some((s) => s.id === restore)) await selectSession(restore);
-  // Asked once the session is open: opening one clears the banner they sit in.
-  // A crash report outranks the update question; the question waits a start.
+  // Shown once the session is open: opening one clears the banner they sit in.
+  // A crash report outranks the update notice; the notice waits a start.
   if (S.init.crash) offerCrashReport(S.init.crash);
-  else askAboutUpdates();
+  else tellAboutUpdates();
   await call(cf.recoverRuns);
   if (S.init.shotScroll === 'top') {
     $('transcript').scrollTop = 0;

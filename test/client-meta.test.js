@@ -51,3 +51,11 @@ test('a cloud run has no folder to describe, and an unknown shell or platform is
   assert.ok(!('agents_md' in meta) && !('git' in meta));
   assert.deepEqual(meta.clis, {});
 });
+
+test('updates are on unless the user turned them off', () => {
+  const of = (saved) => clientMeta({ permissionMode: 'auto', platform: 'win32', shell: 'bash', theme: 'dark',
+    state: saved, mcp: { remote: [], local: [] }, folder: null, terminals: 0 }).auto_update;
+  assert.equal(of({}), true);
+  assert.equal(of({ autoUpdate: true }), true);
+  assert.equal(of({ autoUpdate: false }), false);
+});

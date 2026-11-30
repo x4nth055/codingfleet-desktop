@@ -31,7 +31,7 @@ function clientMeta({ permissionMode, platform, shell, theme, state, mcp, folder
     theme,
     browser: s.browser !== false,
     computer_use: Boolean(s.computerUse),
-    auto_update: s.autoUpdate === true,
+    auto_update: s.autoUpdate !== false,
     local_mcp: ((mcp && mcp.local) || []).filter((l) => l.enabled).length,
     // A built-in connector by its catalog id; a server of the user's own only counted.
     mcp: [...new Set(remote.filter((r) => r.catalog).map((r) => String(r.catalog)))],

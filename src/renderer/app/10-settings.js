@@ -93,8 +93,8 @@ async function applyNewAccount(data) {
   renderAccount();
   renderSidebar();
   renderMain();
-  // A first sign-in is also the first start that can ask about updates.
-  askAboutUpdates();
+  // A first sign-in is also the first start that can say how updates work.
+  tellAboutUpdates();
   await loadAll();
 }
 
@@ -1003,7 +1003,7 @@ function renderAppPrefs(body, pane = $('prefsPane')) {
     title: 'Update automatically',
     desc: 'Check for new versions and download them in the background; they install when you restart '
       + 'the app, never on their own. Off: the app never contacts the update server unless you press Check now.',
-    checked: S.init.state.autoUpdate === true,
+    checked: S.init.state.autoUpdate !== false,
     onChange: (on) => {
       S.init.state.autoUpdate = on;
       cf.setState({ autoUpdate: on });

@@ -343,7 +343,8 @@ Every signed file is built from this repository by GitHub Actions.
 ## Privacy
 
 This program will not transfer any information to other networked systems unless specifically
-requested by the user or the person installing or operating it.
+requested by the user or the person installing or operating it, except to check for its own
+updates, which you can turn off.
 
 In practice:
 
@@ -356,7 +357,9 @@ In practice:
 - With a phone linked and **Phones can use this computer** on, it tells CodingFleet which
   sessions and folder names this computer offers and which approvals wait, so the phone can
   show them. Never a folder's path.
-- It checks for updates only if you said yes.
+- It asks GitHub whether a new version is out, when it starts and every six hours, and
+  downloads it. Turn **Update automatically** off in Preferences and it checks only when you
+  press **Check now**.
 - It sends a crash report only if you click **Send report**.
 - Images from other websites load only when you click them.
 - It connects to an MCP server only if you added it.
