@@ -48,6 +48,7 @@ const { revertRun } = require('../core/undo');
 // --shot-cwd=<dir>, --shot-prompt=<text>, --shot-permission=auto, --shot-expand,
 // --shot-model=<model id> (not saved), --shot-menu=effort|folder|attach|shot|agents|quota|changes|github, --shot-scroll=top,
 // --shot-menu=poolcap (the 5-hour limit strip, not stored; --shot-pool-cap=top hides Upgrade),
+// --shot-menu=trialcap|trialcap-confirm (the free trial's stop screen and its price step, sample data),
 // --shot-menu=shortcuts|find|mention|search (the shortcut list, find, @ mentions, session search),
 // --shot-menu=terminal|terminal-right (the terminal panel, at the bottom or on the right),
 // --shot-attach=<path>[|<path>...] (attaches files on start).
@@ -1712,7 +1713,11 @@ function registerIpc() {
   handle('api:compactSession', (sessionId) => api.compactSession(sessionId));
   handle('billing:get', () => api.billing());
   handle('billing:action', ({ id, action, method, body } = {}) => {
-    const allowed = { invoices: ['GET'], cancel: ['POST'], resume: ['POST'], offer: ['GET', 'POST'], portal: ['POST'] };
+    // start_now: a free trial. GET says what starting the plan now charges, POST charges it.
+    const allowed = {
+      invoices: ['GET'], cancel: ['POST'], resume: ['POST'], offer: ['GET', 'POST'], portal: ['POST'],
+      start_now: ['GET', 'POST'],
+    };
     const verb = String(method || 'POST').toUpperCase();
     if (!allowed[action] || !allowed[action].includes(verb)) throw new Error('Unknown billing action.');
     return api.billingAction(String(id || ''), action, verb, body);

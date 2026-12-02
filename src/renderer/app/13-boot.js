@@ -370,6 +370,23 @@ async function boot() {
         + 'came from Claude Sonnet 5.5 and used your weekly quota.',
     }));
   }
+  if (S.init.shotMenu === 'trialcap' || S.init.shotMenu === 'trialcap-confirm') {
+    const sample = {
+      reached: true, cap_usd: 7, spent_usd: 7.04, plan: 'Unlimited: Monthly', subscription_id: 'sub_sample',
+      trial_ends_at: new Date(Date.now() + 5 * 86400000).toISOString(),
+      card: { brand: 'visa', last4: '4242' }, can_start_now: true, message: '',
+    };
+    if (S.init.shotMenu === 'trialcap-confirm') {
+      // No server call from a screenshot: a sample price, and no charge.
+      trialCapAction = async (method) => {
+        if (method !== 'GET') throw new Error('Not charged: this is a preview.');
+        return { amount: '$25.00', card: sample.card,
+          renews_at: new Date(Date.now() + 30 * 86400000).toISOString() };
+      };
+    }
+    noteTrialCap({ trial_cap: sample });
+    if (S.init.shotMenu === 'trialcap-confirm') confirmTrialStart(trialCap);
+  }
   if (S.init.shotMenu === 'shortcuts') openShortcuts();
   if (S.init.shotMenu === 'find' && S.current) {
     setTimeout(() => {

@@ -477,6 +477,34 @@ button, input, textarea, select, a { -webkit-app-region: no-drag; }
 .cap-text { flex: 1; min-width: 0; }
 .cap-strip .btn { flex: none; }
 
+/* The free trial's dollar limit (app/12-trial-cap.js): its strip, in the amber
+   of a limit, and the stop screen. */
+.trial-strip { border-color: color-mix(in srgb, var(--amber) 40%, transparent);
+  background: color-mix(in srgb, var(--amber) 9%, transparent); }
+.trial-dot { flex: none; width: 8px; height: 8px; margin: 0 4px; border-radius: 50%; background: var(--amber); }
+.trial-modal { position: relative; max-width: 432px; padding: 24px 24px 20px; }
+.trial-close { position: absolute; top: 12px; right: 12px; }
+.trial-eyebrow { margin: 0 0 6px; color: var(--amber); font-size: 11px; font-weight: 700;
+  letter-spacing: .08em; text-transform: uppercase; }
+.trial-title { margin: 0 34px 16px 0; font-size: 19px; font-weight: 650; line-height: 1.25; }
+.trial-meter { height: 6px; border-radius: 999px; background: var(--well-2); overflow: hidden; }
+.trial-meter span { display: block; width: 100%; height: 100%; background: var(--amber); }
+.trial-figures { margin: 9px 0 14px; color: var(--muted); font-size: 13.5px; font-variant-numeric: tabular-nums; }
+.trial-figures b { color: var(--text); font-weight: 650; }
+.trial-sep { margin: 0 6px; opacity: .6; }
+.trial-text { margin: 0 0 18px; color: var(--muted); font-size: 13.5px; line-height: 1.55; }
+.trial-actions { display: flex; flex-direction: column; gap: 8px; }
+.trial-actions .btn.wide { height: 40px; font-size: 13.5px; }
+.trial-actions .btn:not(.primary) { background: transparent; }
+.trial-note { margin: 14px 0 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.trial-rows { margin: 0 0 16px; border: 1px solid var(--line-2); border-radius: 10px; overflow: hidden; }
+.trial-rows > div { display: flex; justify-content: space-between; gap: 16px; padding: 10px 14px; font-size: 13.5px; }
+.trial-rows > div + div { border-top: 1px solid var(--line-2); }
+.trial-rows dt { margin: 0; color: var(--muted); }
+.trial-rows dd { margin: 0; font-weight: 650; text-align: right; font-variant-numeric: tabular-nums; }
+.trial-error { margin: -6px 0 14px; color: var(--red-ink); font-size: 13px; line-height: 1.45; }
+.trial-error[hidden] { display: none; }
+
 /* ── Turn footer and its token breakdown ─────────────────── */
 .turn-footer { display: flex; flex-wrap: wrap; gap: 8px; font-size: 12px; color: var(--faint); margin-top: 2px; }
 .turn-footer > span + span::before { content: "·"; margin-right: 8px; color: var(--line-2); }

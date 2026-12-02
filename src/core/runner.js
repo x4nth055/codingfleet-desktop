@@ -124,6 +124,8 @@ class Run {
         this.emit('client.error', {
           message: err.message, status: err.status || null, code: err.code || null,
           link: (err.details && err.details.link) || null,
+          // A free trial at its dollar limit: what the stop screen shows.
+          ...(err.details && err.details.trial_cap ? { trial_cap: err.details.trial_cap } : {}),
         });
       }
     }

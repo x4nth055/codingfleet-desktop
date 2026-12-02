@@ -82,6 +82,7 @@ function onRunEvent(payload) {
       assistantStamp(sessionId);
       addItem(sessionId, { type: 'notice', text: data.message, link: CF_USAGE_WINDOW.usageLink(data) });
       notePoolCap(data);
+      noteTrialCap(data);
       break;
     case 'text.delta':
       if (run && run.status === 'thinking') {
@@ -237,6 +238,7 @@ function onRunEvent(payload) {
       break;
     case 'client.error':
       addItem(sessionId, { type: 'error', text: data.message, link: data.link || null });
+      noteTrialCap(data);
       break;
     case 'client.finished':
       finishRun(sessionId);

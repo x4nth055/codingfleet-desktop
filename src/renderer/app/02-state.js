@@ -374,6 +374,8 @@ async function loadCredits({ quiet = false } = {}) {
   }
   // Redrawing an unchanged card would drop the hover on its details.
   if (changed || !quiet) renderAccount();
+  // A free trial at its dollar limit: the strip, and the stop screen once.
+  noteTrialCap(next);
   // The Usage tab, when it is open, shows the same numbers; it exists only
   // on plans with the 5-hour standard limit.
   const usageTab = document.querySelector('#settingsTabs [data-tab="usage"]');
