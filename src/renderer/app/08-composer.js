@@ -519,20 +519,76 @@ const backgroundBySession = new Map(); // session id -> jobs, newest first
 // <name>.codingfleet.app of the app its sandbox runs, shown while the app
 // answers ('live') and while a visit can start it again ('asleep').
 const previewBySession = new Map();
+const previewAskedAt = new Map(); // session id -> when the server was last asked, or told us
 let backgroundOpen = false;
+
+// The main process asks about a preview each minute only while it is live. A
+// sleeping one wakes when somebody visits it, here or in any browser, so the
+// window asks again when the user comes back to the session or to the app,
+// and for a while after they open the address.
+const PREVIEW_ASK_MS = 10_000;        // not more often, whatever the reason
+const PREVIEW_WAKE_ASK_MS = 4000;     // while a sleeping preview starts
+const PREVIEW_WAKE_WATCH_MS = 150_000;
+// The owner's link in open_url is good for 10 minutes on the server.
+const PREVIEW_LINK_MS = 8 * 60_000;
+let previewWatch = null;
 
 function onBackgroundChanged({ sessionId, jobs, preview }) {
   backgroundBySession.set(sessionId, jobs || []);
   // Only a cloud session's list says anything about a preview.
-  if (preview !== undefined) previewBySession.set(sessionId, preview || null);
+  if (preview !== undefined) {
+    previewBySession.set(sessionId, preview || null);
+    previewAskedAt.set(sessionId, Date.now());
+  }
   if (sessionId === S.current) renderBackground();
+}
+
+// Ask the server again for a cloud session's preview. The answer comes back
+// through onBackgroundChanged. `force`: now, even if it was just asked.
+async function askPreview(sessionId, force = false) {
+  // Only a cloud session that answered once has an entry here.
+  if (!sessionId || !previewBySession.has(sessionId) || typeof cf.backgroundJobs !== 'function') return;
+  if (!force && Date.now() - (previewAskedAt.get(sessionId) || 0) < PREVIEW_ASK_MS) return;
+  previewAskedAt.set(sessionId, Date.now());
+  try {
+    await call(cf.backgroundJobs, sessionId);
+  } catch { /* the row stays as it was */ }
+}
+
+// After the user opened a sleeping preview: ask until it is live.
+function watchPreviewWake(sessionId) {
+  clearInterval(previewWatch);
+  const until = Date.now() + PREVIEW_WAKE_WATCH_MS;
+  previewWatch = setInterval(() => {
+    const preview = previewBySession.get(sessionId);
+    if (!preview || preview.state === 'live' || Date.now() > until) {
+      clearInterval(previewWatch);
+      previewWatch = null;
+      return;
+    }
+    askPreview(sessionId, true);
+  }, PREVIEW_WAKE_ASK_MS);
 }
 
 // The row of a preview address: the address, its state, Copy and Open.
 function previewRow(preview) {
   const live = preview.state === 'live';
   const row = el('div', 'bg-preview');
-  const open = (event) => (event.shiftKey ? window.open(preview.url) : openInAppBrowser(preview.open_url || preview.url));
+  const open = async (event) => {
+    if (event.shiftKey) {
+      window.open(preview.url);
+    } else {
+      const sessionId = S.current;
+      let now = preview;
+      // An old owner's link no longer skips the notice page: get a new one.
+      if (Date.now() - (previewAskedAt.get(sessionId) || 0) > PREVIEW_LINK_MS) {
+        await askPreview(sessionId, true);
+        now = previewBySession.get(sessionId) || preview;
+      }
+      openInAppBrowser(now.open_url || now.url);
+    }
+    if (!live) watchPreviewWake(S.current);
+  };
   const link = el('button', 'bg-preview-link', preview.host || preview.url);
   link.type = 'button';
   link.title = live
@@ -686,8 +742,10 @@ function toggleBackgroundLog(id) {
 }
 
 // A session opened after the app started: ask once which of its jobs run.
+// Opened again: its preview may have gone to sleep or started since.
 async function loadBackground(sessionId) {
-  if (!sessionId || backgroundBySession.has(sessionId) || typeof cf.backgroundJobs !== 'function') return;
+  if (sessionId && backgroundBySession.has(sessionId)) return askPreview(sessionId);
+  if (!sessionId || typeof cf.backgroundJobs !== 'function') return;
   try {
     backgroundBySession.set(sessionId, await call(cf.backgroundJobs, sessionId));
     if (sessionId === S.current) renderBackground();

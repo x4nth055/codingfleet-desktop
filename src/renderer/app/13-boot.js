@@ -173,6 +173,8 @@ function wire() {
   setInterval(() => { if (S.settings.hasKey) loadCredits({ quiet: true }); }, CREDITS_REFRESH_MS);
   window.addEventListener('focus', () => {
     if (S.settings.hasKey && Date.now() - creditsLoadedAt > 10_000) loadCredits({ quiet: true });
+    // A sleeping preview may have started in another browser meanwhile (08-composer.js).
+    if (S.settings.hasKey) askPreview(S.current);
   });
   setInterval(renderSidebar, 60_000); // keeps the "5m" labels honest
   setInterval(tickLoadRetry, 1000);
