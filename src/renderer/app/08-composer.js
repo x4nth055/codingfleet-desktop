@@ -515,11 +515,51 @@ function ensureGit() {
 // pill above the prompt says so and can stop it. The main process owns the
 // processes (core/background.js) and says when the list changes.
 const backgroundBySession = new Map(); // session id -> jobs, newest first
+// session id -> a cloud session's preview address: the permanent
+// <name>.codingfleet.app of the app its sandbox runs, shown while the app
+// answers ('live') and while a visit can start it again ('asleep').
+const previewBySession = new Map();
 let backgroundOpen = false;
 
-function onBackgroundChanged({ sessionId, jobs }) {
+function onBackgroundChanged({ sessionId, jobs, preview }) {
   backgroundBySession.set(sessionId, jobs || []);
+  // Only a cloud session's list says anything about a preview.
+  if (preview !== undefined) previewBySession.set(sessionId, preview || null);
   if (sessionId === S.current) renderBackground();
+}
+
+// The row of a preview address: the address, its state, Copy and Open.
+function previewRow(preview) {
+  const live = preview.state === 'live';
+  const row = el('div', 'bg-preview');
+  const open = (event) => (event.shiftKey ? window.open(preview.url) : openInAppBrowser(preview.open_url || preview.url));
+  const link = el('button', 'bg-preview-link', preview.host || preview.url);
+  link.type = 'button';
+  link.title = live
+    ? 'The app that runs in this session\'s sandbox. The address stays the same. Click to open it (Shift+click: in your own browser).'
+    : 'The sandbox is asleep. Opening this address starts it and the app again (about half a minute).';
+  link.addEventListener('click', open);
+  const copy = el('button', 'btn small');
+  copy.title = 'Copy the address to give to somebody';
+  copy.append(icon('copy'), el('span', null, 'Copy'));
+  copy.addEventListener('click', async () => {
+    try {
+      await call(cf.copyText, preview.url);
+      copy.lastChild.textContent = 'Copied';
+    } catch (err) {
+      showBanner(err.message);
+    }
+    setTimeout(() => { copy.lastChild.textContent = 'Copy'; }, 1500);
+  });
+  const visit = el('button', 'btn small');
+  visit.title = 'Open it in the app\'s browser (Shift+click: in your own browser)';
+  visit.append(icon('external'), el('span', null, 'Open'));
+  visit.addEventListener('click', open);
+  const actions = el('div', 'bg-actions');
+  actions.append(copy, visit);
+  row.append(el('span', live ? 'bg-dot' : 'bg-dot off'), icon('globe'), link,
+    el('span', 'bg-sub', live ? 'Preview · live' : 'Preview · asleep, starts when opened'), actions);
+  return row;
 }
 
 function uptime(since) {
@@ -539,9 +579,11 @@ function renderBackground() {
   if (!box) return;
   const jobs = (S.current && backgroundBySession.get(S.current)) || [];
   const running = jobs.filter((j) => j.status === 'running');
+  const preview = (S.current && previewBySession.get(S.current)) || null;
   if (!running.length) {
-    box.hidden = true;
     backgroundOpen = false;
+    box.hidden = !preview;
+    if (preview) box.replaceChildren(previewRow(preview));
     return;
   }
   box.hidden = false;
@@ -551,7 +593,7 @@ function renderBackground() {
   pill.append(el('span', 'bg-dot'), el('span', null,
     `${running.length} running in the background`), icon('caret', 'icon caret'));
   pill.addEventListener('click', () => { backgroundOpen = !backgroundOpen; renderBackground(); });
-  const parts = [pill];
+  const parts = preview ? [previewRow(preview), pill] : [pill];
   if (backgroundOpen) {
     const list = el('div', 'bg-list');
     for (const job of running) {

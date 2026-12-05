@@ -935,6 +935,10 @@ const CLOUD_POLL_MS = 60_000;
 // a minute, so a cloud log is read at most this often.
 const CLOUD_TAIL_MS = 3000;
 const cloudJobs = new Map(); // session id -> jobs, pill shape
+// session id -> the sandbox's preview address, or null: the permanent
+// <name>.codingfleet.app of the app that runs there. The API gives it with the
+// commands: { url, open_url, host, state: 'live' | 'asleep', port }.
+const cloudPreviews = new Map();
 const cloudTails = new Map(); // `${session id} ${job id}` -> { at, tail }
 let cloudPoll = null;
 const isCloudSession = (sessionId) => Boolean(sessionId) && !(state.sessions[sessionId] || {}).cwd;
@@ -957,14 +961,18 @@ async function listCloudJobs(sessionId, refresh) {
     const before = new Map((cloudJobs.get(sessionId) || []).map((job) => [job.id, job]));
     const jobs = (data.jobs || []).map((job) => pillJob(job, before.get(job.id)));
     cloudJobs.set(sessionId, jobs);
-    send('background:changed', { sessionId, jobs });
+    const preview = data.preview && data.preview.url ? data.preview : null;
+    cloudPreviews.set(sessionId, preview);
+    send('background:changed', { sessionId, jobs, preview });
   } catch (err) {
     log.warn(`background commands of ${sessionId}: ${err.message}`);
   }
   if (!cloudPoll) {
     cloudPoll = setInterval(() => {
       for (const [id, jobs] of cloudJobs) {
-        if (jobs.some((job) => job.status === 'running')) listCloudJobs(id, false);
+        // A live preview is asked about too: it says when the sandbox went to sleep.
+        const live = (cloudPreviews.get(id) || {}).state === 'live';
+        if (live || jobs.some((job) => job.status === 'running')) listCloudJobs(id, false);
       }
     }, CLOUD_POLL_MS);
   }
