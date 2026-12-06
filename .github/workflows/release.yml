@@ -15,12 +15,21 @@
 # Without them the Windows installer is unsigned (a SmartScreen warning) and
 # the macOS app is ad-hoc signed: users open it once from System Settings >
 # Privacy & Security, and it cannot update itself.
+#
+# A run started by hand (Actions > Release > Run workflow) is a test unless
+# "publish" is ticked: it builds and signs the same way, publishes nothing, and
+# keeps the files with the run for a week. Use it to try the signing settings.
 name: Release
 
 on:
   push:
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the builds as the release of the version in package.json (off = a test run that publishes nothing)
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -33,6 +42,9 @@ jobs:
         os: [windows-latest, macos-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
+    env:
+      # A tag always publishes; a run started by hand only when asked to.
+      PUBLISH: ${{ (github.event_name == 'push' || inputs.publish) && 'always' || 'never' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -70,7 +82,7 @@ jobs:
           # accepts an update only when it is signed by this name.
           SIGNING_PUBLISHER: ${{ vars.AZURE_SIGNING_PUBLISHER }}
         run: |
-          args=(--win nsis --publish always)
+          args=(--win nsis --publish "$PUBLISH")
           if [ -z "$SIGNING_ACCOUNT" ]; then
             unset AZURE_TENANT_ID AZURE_CLIENT_ID AZURE_CLIENT_SECRET
             echo "::warning::No Azure signing settings: the Windows installer is unsigned."
@@ -87,6 +99,24 @@ jobs:
           fi
           npx electron-builder "${args[@]}"
 
+      # The build fails when signing fails. This reads the installer back, for
+      # what the build cannot tell: a signature Windows accepts, a timestamp
+      # (the certificate lasts three days; the timestamp keeps the signature
+      # valid after it), and the publisher name the installed copies expect.
+      - name: Windows signature
+        if: runner.os == 'Windows' && vars.AZURE_SIGNING_ACCOUNT != ''
+        shell: pwsh
+        env:
+          SIGNING_PUBLISHER: ${{ vars.AZURE_SIGNING_PUBLISHER }}
+        run: |
+          $installer = Get-Item "dist/CodingFleet-Setup-$env:APP_VERSION.exe"
+          $signature = Get-AuthenticodeSignature $installer.FullName
+          if ($signature.Status -ne 'Valid') { throw "$($installer.Name): the signature is $($signature.Status). $($signature.StatusMessage)" }
+          if (-not $signature.TimeStamperCertificate) { throw "$($installer.Name): signed without a timestamp, so the signature ends with the certificate." }
+          $signer = $signature.SignerCertificate.GetNameInfo('SimpleName', $false)
+          if ($signer -cne $env:SIGNING_PUBLISHER) { throw "$($installer.Name): signed by '$signer', but AZURE_SIGNING_PUBLISHER is '$env:SIGNING_PUBLISHER'. Installed copies would refuse this update." }
+          "$($installer.Name): signed by '$signer', timestamped, valid."
+
       - name: macOS
         if: runner.os == 'macOS'
         shell: bash
@@ -99,7 +129,7 @@ jobs:
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
-          args=(--mac dmg zip --x64 --arm64 --publish always)
+          args=(--mac dmg zip --x64 --arm64 --publish "$PUBLISH")
           if [ -z "$CSC_LINK" ]; then
             # A secret that is not set arrives as an empty string, and
             # electron-builder reads CSC_LINK="" as a certificate path (the
@@ -126,4 +156,19 @@ jobs:
         if: runner.os == 'Linux'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: npx electron-builder --linux AppImage deb --publish always
+        run: npx electron-builder --linux AppImage deb --publish "$PUBLISH"
+
+      # A test run publishes nothing, so its files stay with the run instead.
+      - name: Keep the builds of a test run
+        if: env.PUBLISH == 'never'
+        uses: actions/upload-artifact@v4
+        with:
+          name: CodingFleet-${{ env.APP_VERSION }}-${{ runner.os }}
+          path: |
+            dist/*.exe
+            dist/*.dmg
+            dist/*.zip
+            dist/*.AppImage
+            dist/*.deb
+          if-no-files-found: error
+          retention-days: 7

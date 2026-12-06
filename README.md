@@ -323,6 +323,10 @@ git push origin v1.0.0
 GitHub Actions builds Windows, macOS and Linux and publishes a release. The app gets its
 updates from these releases.
 
+To try a build without releasing it, start the workflow by hand (Actions → Release → Run
+workflow) and leave **publish** off. It builds and signs the same way, publishes nothing,
+and keeps the files with the run for a week.
+
 ### Code signing
 
 Signing is switched on by the repository's Actions settings. Until they exist, the builds
