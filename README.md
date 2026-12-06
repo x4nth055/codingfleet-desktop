@@ -31,8 +31,9 @@
 
 Open the app, click **Sign in with your browser**, and approve. That's all.
 
-> **Windows:** until code signing is in place, Windows may say "Windows protected your PC".
-> Click **More info → Run anyway**.
+> **Windows:** from 1.5.2 the installer is signed by **CodingFleet LLC**. While the
+> signature is new, Windows may still say "Windows protected your PC": click
+> **More info**, check that the publisher is CodingFleet LLC, then **Run anyway**.
 >
 > **macOS:** the app is not signed by Apple. The first time, open it from
 > **System Settings → Privacy & Security → Open Anyway**.
@@ -329,13 +330,15 @@ and keeps the files with the run for a week.
 
 ### Code signing
 
-Signing is switched on by the repository's Actions settings. Until they exist, the builds
-are unsigned, as described under the download table.
+Signing is switched on by the repository's Actions settings. A platform without them is
+built unsigned, as described under the download table.
 
-- **Windows:** [Azure Artifact Signing](https://learn.microsoft.com/azure/artifact-signing/).
+- **Windows:** [Azure Artifact Signing](https://learn.microsoft.com/azure/artifact-signing/),
+  as CodingFleet LLC, from 1.5.2.
   Variables `AZURE_SIGNING_ENDPOINT`, `AZURE_SIGNING_ACCOUNT`, `AZURE_SIGNING_PROFILE` and
   `AZURE_SIGNING_PUBLISHER`; secrets `AZURE_TENANT_ID`, `AZURE_CLIENT_ID` and
-  `AZURE_CLIENT_SECRET`.
+  `AZURE_CLIENT_SECRET`. The build fails if the installer's signature is not valid or names
+  another publisher.
 - **macOS:** an Apple Developer ID certificate, and notarization. Secrets
   `MAC_CERTIFICATE_P12`, `MAC_CERTIFICATE_PASSWORD`, `APPLE_ID`,
   `APPLE_APP_SPECIFIC_PASSWORD` and `APPLE_TEAM_ID`. A signed build updates itself; an
