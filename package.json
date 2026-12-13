@@ -28,6 +28,7 @@
     "test:project-memory-main": "electron test/project-memory-main.cjs",
     "test:project-memory-bulk": "electron test/project-memory-bulk.cjs",
     "test:browser-park": "electron test/browser-park.cjs",
+    "test:browser-emulation": "electron test/browser-emulation.cjs",
     "e2e:memory": "node test/e2e-memory.mjs",
     "e2e:project-memory": "electron test/e2e-project-memory.cjs",
     "shot": "electron . --screenshot=shot.png",

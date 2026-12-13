@@ -47,6 +47,13 @@ function createBrowser({ getWindow, send, log, onImage, policy = () => ({}), par
   let busy = 0;          // the agent's actions running now
   let preset = 'desktop';
   let emulating = false; // a phone or tablet size is applied to the page
+  let darkened = false;  // the pane's sides are dark, for a phone or tablet size
+  // The page has a renderer to draw it: a view just made has none until its
+  // first page commits, and a page that crashed has none until it loads again.
+  // Device emulation is the drawn page's, and Electron's call for it takes the
+  // whole app down (an access violation in the main process) on a page without
+  // one, so it waits for did-navigate (applyPreset).
+  let live = false;
   let queue = Promise.resolve();
   let configured = false;
   const consoleLog = [];               // { n, level, text }
@@ -109,6 +116,9 @@ function createBrowser({ getWindow, send, log, onImage, policy = () => ({}), par
     });
     view.setBackgroundColor('#ffffff');
     view.setVisible(false);
+    live = false;
+    emulating = false;
+    darkened = false;
     const contents = view.webContents;
     // A link that opens a new window opens here instead; nothing else is opened.
     contents.setWindowOpenHandler(({ url }) => {
@@ -124,6 +134,13 @@ function createBrowser({ getWindow, send, log, onImage, policy = () => ({}), par
     // The console is the page's: a new page (a load, a reload) starts it
     // empty, so nobody reads what an earlier page or session logged.
     contents.on('did-navigate', () => { consoleLog.length = 0; });
+    // A page committed: it has its renderer now, and the phone or tablet size
+    // the pane was set to while it had none (or that a new renderer for
+    // another site does not have) is applied to it.
+    contents.on('did-navigate', () => {
+      live = true;
+      applyPreset();
+    });
     contents.on('console-message', (event) => {
       const { level = 'info', message = '', sourceId: source, lineNumber: line } = event;
       // Electron's own advice to app developers, printed in unpackaged runs: not the page's.
@@ -139,6 +156,9 @@ function createBrowser({ getWindow, send, log, onImage, policy = () => ({}), par
       pushState();
     });
     contents.on('render-process-gone', (_event, details) => {
+      // The emulation went with the renderer; it is applied again once the page loads.
+      live = false;
+      emulating = false;
       pushConsole('error', `The page crashed (${details.reason}).`);
       pushState();
     });
@@ -257,15 +277,19 @@ function createBrowser({ getWindow, send, log, onImage, policy = () => ({}), par
     if (!contents) return;
     const size = page.PRESETS[preset];
     if (!size || !bounds) {
-      // Only undone when it was done: on a page that never had it, it crashes.
-      if (emulating) contents.disableDeviceEmulation();
-      if (emulating) view.setBackgroundColor('#ffffff');
+      // Only undone when it was done, on a page that has it (see `live`).
+      if (emulating && live) contents.disableDeviceEmulation();
+      if (darkened) view.setBackgroundColor('#ffffff');
       emulating = false;
+      darkened = false;
       return;
     }
-    emulating = true;
     // Beside a phone-wide page, the pane is dark: the page's edge shows.
     view.setBackgroundColor('#1b1e24');
+    darkened = true;
+    // A page without a renderer yet gets its size when it commits (did-navigate).
+    if (!live) return;
+    emulating = true;
     const area = pageArea();
     contents.enableDeviceEmulation({
       screenPosition: size.mobile ? 'mobile' : 'desktop',
@@ -740,6 +764,9 @@ function createBrowser({ getWindow, send, log, onImage, policy = () => ({}), par
     }
     if (wc()) view.webContents.close();
     view = null;
+    live = false;
+    emulating = false;
+    darkened = false;
   }
 
   return { forUser, forAgent, approvalReason, dispose, isParked: () => Boolean(parked) && !view };
