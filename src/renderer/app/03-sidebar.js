@@ -60,7 +60,7 @@ function renderSidebar() {
     // button inside a button is not something a browser will render.
     const head = el('div', `group-head${collapsed ? ' collapsed' : ''}${kind === 'pinned' ? ' pinned' : ''}`);
     const spec = kind === 'folder' ? sessionSpec(sessions[0]) : null;
-    const cwd = kind === 'folder' && !spec ? local(sessions[0].id).cwd : null;
+    const cwd = kind === 'folder' && !spec ? homeOf(sessions[0].id) : null;
     // The plain cloud sandbox is a place to start a session in too.
     const cloud = kind === 'folder' && !spec && sessions[0].executor !== 'client' && sessions[0].origin !== 'web';
     head.title = cwd || (spec ? `Cloud sandbox built from "${spec.name}" (${spec.summary})` : name);
@@ -513,7 +513,9 @@ async function duplicateSession(id) {
   try {
     const copy = await call(cf.duplicateSession, id);
     const source = local(id);
-    S.init.state.sessions[copy.id] = { cwd: source.cwd || null, model: source.model, label: copy.title || '' };
+    S.init.state.sessions[copy.id] = {
+      cwd: source.cwd || null, model: source.model, label: copy.title || '', ...(source.folder ? { folder: source.folder } : {}),
+    };
     S.sessions = [copy, ...S.sessions];
     await selectSession(copy.id);
     loadSessions({ quiet: true });
@@ -568,7 +570,7 @@ async function exportSession(session) {
 
 async function confirmDelete(session) {
   const where = session.executor === 'client'
-    ? 'Files in your folder are not touched.'
+    ? `Files in your folder are not touched.${worktreeDeleteNote(session.id)}`
     : 'Its cloud sandbox is stopped and its files are deleted.';
   const ok = await confirmDialog({
     title: 'Delete this session?',
@@ -577,8 +579,9 @@ async function confirmDelete(session) {
     danger: true,
   });
   if (!ok) return;
+  let deleted;
   try {
-    await call(cf.deleteSession, session.id);
+    deleted = await call(cf.deleteSession, session.id);
   } catch (err) {
     showBanner(`The session could not be deleted: ${err.message}`);
     return;
@@ -592,6 +595,7 @@ async function confirmDelete(session) {
   forgetDraft(session.id);
   if (S.current === session.id) newSession();
   renderSidebar();
+  worktreeAfterDelete(deleted);
 }
 
 // A small yes/no dialog. Resolves true only on the confirm button.
@@ -826,11 +830,21 @@ function renderTopbar() {
 
   const cwd = session ? local(session.id).cwd : S.draftCwd;
   if (cwd) {
+    const home = session ? homeOf(session.id) : cwd;
     const chip = el('button', 'chip');
-    chip.title = `${cwd}\nOpen in File Explorer`;
-    chip.append(icon('folder'), el('span', null, baseName(cwd)));
-    chip.addEventListener('click', () => cf.openFolder(cwd));
+    chip.title = `${home}\nOpen in File Explorer`;
+    chip.append(icon('folder'), el('span', null, baseName(home)));
+    chip.addEventListener('click', () => cf.openFolder(home));
     bar.append(chip);
+    // The session's own branch and folder, when it works in a git worktree.
+    const wt = session && sessionWorktree(session.id);
+    if (wt) {
+      const branch = el('button', 'chip wt-chip');
+      branch.title = `Works in a git worktree on the branch ${wt.branch}\n${cwd}\nOpen in File Explorer`;
+      branch.append(icon('branch'), el('span', null, shortBranch(wt.branch)));
+      branch.addEventListener('click', () => cf.openFolder(cwd));
+      bar.append(branch);
+    }
   }
   // What this session has cost so far: the runs' footers, added up.
   if (session && S.loaded.has(session.id)) {

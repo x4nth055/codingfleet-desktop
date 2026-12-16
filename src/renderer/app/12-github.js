@@ -10,7 +10,10 @@
 // and the one for the branch checked out. Until `gh` is there and signed in,
 // the same pill walks through installing it and signing in. Reviewing and
 // opening a pull request is work for the agent: the buttons write the request
-// into the prompt, where it can be read and changed before it is sent.
+// into the prompt, where it can be read and changed before it is sent. So is
+// what the branch's own pull request needs next: fixing its failing checks,
+// taking up a review, resolving conflicts. Marking a draft ready and merging
+// are done on GitHub by the button itself, after the user says yes.
 ICON.github = '<svg viewBox="0 0 16 16" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>';
 ICON.pr = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.4"/><circle cx="6" cy="18" r="2.4"/><circle cx="18" cy="18" r="2.4"/><path d="M6 8.4v7.2M18 15.6V9a3 3 0 0 0-3-3h-4.5"/><path d="M13 3.5 10.5 6 13 8.5"/></svg>';
 ICON.external = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/></svg>';
@@ -182,6 +185,8 @@ function renderGithub() {
     if (current && current.state === 'OPEN') {
       const state = prState(current);
       parts.push(el('span', 'gh-number', `#${current.number}`), el('span', `gh-state ${state.tone}`, state.text));
+      const checks = ghChecksBadge(current.checks);
+      if (checks) parts.push(checks);
     } else {
       parts.push(el('span', null, 'Pull requests'));
     }
@@ -412,6 +417,8 @@ function ghThisBranch(pulls) {
   const parts = [group];
   if (pulls.current) {
     parts.push(ghPrRow(pulls.current, { here: true }));
+    const next = ghNextSteps(pulls);
+    if (next) parts.push(next);
     if (pulls.current.state === 'OPEN') return parts;
   }
   const box = el('div', 'gh-create');
@@ -448,6 +455,8 @@ function ghPrRow(pr, { here = false } = {}) {
   // "Open" goes without saying in a list of open pull requests.
   if (state.tone !== 'open' || here) sub.append(el('span', `gh-state ${state.tone}`, state.text));
   if (pr.askedOfMe) sub.append(el('span', 'gh-state for-me', 'Review requested'));
+  const checks = here && pr.state === 'OPEN' ? ghChecksBadge(pr.checks) : null;
+  if (checks) sub.append(checks);
   sub.append(` ${pr.author || 'unknown'} · ${pr.head} → ${pr.base} · `,
     el('span', 'add', `+${pr.additions}`), ' ', el('span', 'del', `−${pr.deletions}`),
     ` · ${relTime(pr.updatedAt)}`);
@@ -470,6 +479,119 @@ function ghPrRow(pr, { here = false } = {}) {
   actions.append(open);
   row.append(icon('pr'), text, actions);
   return row;
+}
+
+// ── The branch's own pull request: what it needs next ─────────────────────
+// Its checks, counted: "3/5 checks", green, red or amber. None: no badge.
+function ghChecksBadge(checks) {
+  if (!checks || !checks.total) return null;
+  const counted = checks.total - checks.skipped;
+  const badge = el('span', `gh-checks ${checks.state}`);
+  const text = checks.state === 'fail' ? `${checks.failed} failing`
+    : checks.state === 'pending' ? `${checks.pending} running`
+      : `${checks.passed}/${counted || checks.total} passed`;
+  badge.append(icon(checks.state === 'fail' ? 'x' : checks.state === 'pending' ? 'hourglass' : 'check'), el('span', null, text));
+  badge.title = [
+    `${checks.passed} passed, ${checks.failed} failed, ${checks.pending} running${checks.skipped ? `, ${checks.skipped} skipped` : ''}`,
+    ...checks.failing.map((name) => `✗ ${name}`),
+  ].join('\n');
+  return badge;
+}
+
+// The method a merge button uses: the repository's first allowed one.
+const GH_METHOD_WORDS = { squash: 'Squash and merge', merge: 'Merge', rebase: 'Rebase and merge' };
+
+function ghNextSteps(pulls) {
+  const pr = pulls.current;
+  const repo = pulls.repo;
+  const box = el('div', 'gh-next');
+  const ask = (label, text, primary = false) => ghButton(label, `small${primary ? ' primary' : ''}`, () => {
+    closeMenus();
+    promptFor(text);
+  });
+  const sessionId = S.current;
+  if (pr.state === 'MERGED') {
+    // Merged: the worktree this session made for it has done its job.
+    if (sessionId && typeof sessionWorktree === 'function' && sessionWorktree(sessionId)) {
+      box.append(el('div', 'gh-note', 'Merged on GitHub. This session\'s worktree is no longer needed.'),
+        ghButton('Remove worktree', 'small', () => { closeMenus(); removeWorktree(sessionId, { merged: pr.number }); }));
+      return box;
+    }
+    return null;
+  }
+  if (pr.state !== 'OPEN') return null;
+  const checks = pr.checks || { state: 'none', failing: [] };
+  const conflicts = pr.mergeable === 'CONFLICTING' || pr.mergeState === 'DIRTY';
+  const notes = [];
+  if (conflicts) notes.push(['bad', `Conflicts with ${pr.base}: it cannot be merged until they are resolved.`]);
+  if (checks.state === 'fail') notes.push(['bad', `Failing: ${checks.failing.slice(0, 4).join(', ')}${checks.failing.length > 4 ? '…' : ''}`]);
+  else if (checks.state === 'pending') notes.push(['', `${checks.pending} check${checks.pending === 1 ? '' : 's'} still running.`]);
+  if (pr.mergeState === 'BEHIND') notes.push(['', `Behind ${pr.base}: the repository wants it up to date before merging.`]);
+  if (pr.mergeState === 'BLOCKED' && !conflicts && checks.state !== 'fail') {
+    notes.push(['', pr.decision === 'REVIEW_REQUIRED' ? 'Waiting for an approving review.' : 'A rule of the repository blocks merging for now.']);
+  }
+  for (const [tone, text] of notes) box.append(el('div', `gh-note ${tone}`.trim(), text));
+
+  if (checks.state === 'fail') box.append(ask('Fix checks', CF_PR_PROMPTS.fixChecksPrompt(repo, pr, checks.failing), true));
+  if (conflicts) box.append(ask('Resolve conflicts', CF_PR_PROMPTS.conflictsPrompt(repo, pr), !box.querySelector('.primary')));
+  if (pr.decision === 'CHANGES_REQUESTED' || pr.reviewed) {
+    box.append(ask('Address review', CF_PR_PROMPTS.addressReviewPrompt(repo, pr), !box.querySelector('.primary')));
+  }
+  if (pr.draft) {
+    box.append(ghButton('Ready for review', 'small', () => markReady(pr)));
+  } else if (!conflicts && (pulls.methods || []).length) {
+    const method = pulls.methods[0];
+    const button = ghButton(GH_METHOD_WORDS[method] || 'Merge', 'small', () => mergePr(pr, method));
+    button.title = `Merges #${pr.number} into ${pr.base} on GitHub`;
+    box.append(button);
+  }
+  return box.childNodes.length ? box : null;
+}
+
+async function markReady(pr) {
+  closeMenus();
+  const target = ghTarget();
+  if (!target) return;
+  try {
+    await call(cf.githubReady, { ...ghArg(target), number: pr.number });
+    flashHint(`#${pr.number} is ready for review`, 5000);
+  } catch (err) {
+    showBanner(`#${pr.number} could not be marked ready: ${err.message}`);
+  }
+  GH.pullsAt = 0;
+  maybeLoadPulls();
+}
+
+async function mergePr(pr, method) {
+  closeMenus();
+  const target = ghTarget();
+  if (!target) return;
+  const checks = pr.checks || { state: 'none' };
+  const warn = checks.state === 'fail' ? ` ${checks.failed} of its checks fail.`
+    : checks.state === 'pending' ? ` ${checks.pending} of its checks are still running.` : '';
+  const ok = await confirmDialog({
+    title: `${GH_METHOD_WORDS[method] || 'Merge'} #${pr.number}?`,
+    text: `"${pr.title}" goes into ${pr.base} on GitHub, for everyone.${warn} Nothing changes in your folder.`,
+    confirm: GH_METHOD_WORDS[method] || 'Merge',
+    danger: checks.state === 'fail',
+  });
+  if (!ok) return;
+  try {
+    await call(cf.githubMerge, { ...ghArg(target), number: pr.number, method });
+  } catch (err) {
+    showBanner(`#${pr.number} was not merged: ${err.message}`);
+    return;
+  }
+  GH.pullsAt = 0;
+  maybeLoadPulls();
+  const sessionId = target.sessionId;
+  if (sessionId && typeof sessionWorktree === 'function' && sessionWorktree(sessionId)) {
+    showBanner(`#${pr.number} is merged into ${pr.base}. This session's worktree is no longer needed.`, [
+      { label: 'Remove worktree', run: () => { hideBanner(); removeWorktree(sessionId, { merged: pr.number }); } },
+    ], { label: 'Keep it' });
+  } else {
+    flashHint(`#${pr.number} is merged into ${pr.base}`, 6000);
+  }
 }
 
 // ── What the agent is asked ────────────────────────────────────────────────

@@ -87,6 +87,9 @@ const S = {
 const newSessionModel = () => S.defaultModel || S.init.state.model || 'auto';
 
 const local = (id) => (S.init && S.init.state.sessions[id]) || {};
+// The folder a session belongs to: the one chosen for it. A session in a git
+// worktree works in the worktree (cwd) and belongs to the folder (folder).
+const homeOf = (id) => local(id).folder || local(id).cwd || null;
 const currentSession = () => S.sessions.find((s) => s.id === S.current) || null;
 
 function transcriptOf(id) {
@@ -107,7 +110,7 @@ function sessionGroup(session) {
   if (spec) return spec.name;
   // A conversation of the web chat on codingfleet.com: a folder of its own.
   if (session.executor !== 'client') return session.origin === 'web' ? 'Web chat' : 'Cloud sandbox';
-  const cwd = local(session.id).cwd;
+  const cwd = homeOf(session.id);
   return cwd ? baseName(cwd) : 'Another computer';
 }
 

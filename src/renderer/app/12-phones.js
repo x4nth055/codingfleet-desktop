@@ -484,8 +484,10 @@ async function runFromPhone(request) {
       model = model || sessionModel(known) || resolveModel(local(id).model) || newSessionModel();
     } else {
       model = model || newSessionModel();
-      const session = await call(cf.createSession, { cwd: request.cwd, model, label: text });
-      S.init.state.sessions[session.id] = { cwd: request.cwd, label: text.slice(0, 80) };
+      // A worktree when the user chose one for this folder, as for a session started here.
+      const worktree = typeof worktreeWanted === 'function' && worktreeWanted(request.cwd);
+      const session = await call(cf.createSession, { cwd: request.cwd, model, label: text, worktree });
+      S.init.state.sessions[session.id] = session.local || { cwd: request.cwd, label: text.slice(0, 80) };
       S.sessions.unshift(session);
       S.transcripts.set(session.id, []);
       S.loaded.add(session.id);

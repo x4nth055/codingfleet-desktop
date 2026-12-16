@@ -49,6 +49,8 @@ Open the app, click **Sign in with your browser**, and approve. That's all.
 | ↩️ **Undo** | Puts back every file a run changed, in one click. |
 | 🧭 **Steer a run** | Send a correction while the agent works. |
 | ☁️ **Cloud sandbox** | Or let the agent work on CodingFleet's servers instead of your PC. |
+| 🌿 **Git worktrees** | Optional: a session gets its own branch and folder, so sessions on one repository never edit the same files. Merge it back in one click. |
+| 🔀 **Pull requests** | Open, review and merge them from the composer. The branch's pull request shows its checks, and asks the agent to fix failing checks, resolve conflicts or take up a review. |
 | 🔌 **MCP** | 20 built-in connectors (GitHub, Context7, Stripe, Sentry, Notion, Linear…) and your own local MCP servers. |
 | 🖼️ **Images and voice** | Paste images, take screenshots, speak your prompt. |
 | 💳 **Cost before you send** | An estimate next to the Send button, and what the session has cost so far. |
@@ -96,6 +98,43 @@ Each session picks one place when you start it:
 | Local MCP servers | yes | no |
 
 Pick a folder to work on real code. Pick no folder for a safe, empty sandbox.
+
+### Git worktrees
+
+Off unless you turn it on. In a git repository, the folder menu offers **Work in a git
+worktree** for new sessions; the choice is kept per folder. Such a session gets a branch of
+its own, `codingfleet/<its first words>`, in a folder of its own under
+`~/.codingfleet/worktrees/`, made from what is committed in your folder. Several sessions can
+then work on one repository at once without touching each other's files, and your own
+checkout is left alone.
+
+- The session is listed under your folder, keeps that folder's project memory, and shows its
+  branch beside the folder's name.
+- Its folder menu shows what the branch has that yours does not, and offers **Merge into
+  main** (into the branch your folder had checked out) and **Remove worktree**.
+- Removing it, or deleting the session, deletes the worktree and its branch only when nothing
+  would be lost. Otherwise it asks first, or keeps the worktree and says where it is.
+- Files git does not track (`.env`, installed packages) are not in a new worktree. List the
+  ones to copy in a `.worktreeinclude` file at the top of the repository, in `.gitignore`'s
+  syntax: only files git ignores are copied.
+
+### Pull requests
+
+In a folder whose repository is on GitHub, the composer has a pill for pull requests (through
+the GitHub CLI, which the app installs and signs in to for you). It lists the open ones and
+the one of the branch you are on, with its checks.
+
+| On the branch's pull request | What it does |
+|---|---|
+| **Fix checks** | Writes a request for the agent: read the failed checks' logs with `gh`, fix the cause, push |
+| **Resolve conflicts** | The same, to merge the base branch in and resolve the conflicts (no rebase, no force push) |
+| **Address review** | The same, to take up what reviewers asked for. Nothing is posted on GitHub unless you say so |
+| **Ready for review** | Marks a draft ready, on GitHub |
+| **Squash and merge** (or the repository's own method) | Merges it on GitHub, after you confirm. Nothing changes in your folder |
+
+The requests are written into the prompt, not sent: read or change them first. **Create PR**
+and **Review** work the same way. Once a pull request made from a worktree is merged, the app
+offers to remove the worktree.
 
 ## Approvals
 
@@ -282,6 +321,8 @@ writes better Bash than PowerShell. Without Git, it uses PowerShell.
 ```bash
 npm test                 # unit tests
 npm run test:layout      # layout checks
+npm run test:worktree-main  # worktrees in the real main process, with real git
+npm run test:worktree-ui    # worktrees and pull requests in the real window
 npm run test:memory      # the sessions kept in memory, in the real window
 npm run e2e:memory       # the real app against a scripted API: memory, pictures, a run, the browser
 npm run e2e              # a real run on codingfleet.com (needs CODINGFLEET_API_KEY)

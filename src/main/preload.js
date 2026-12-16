@@ -77,6 +77,11 @@ contextBridge.exposeInMainWorld('cf', {
   githubCancelSignIn: call('github:cancelSignIn'),
   githubSignOut: call('github:signOut'),
   githubOpenDevice: call('github:openDevice'),
+  githubMerge: call('github:merge'),
+  githubReady: call('github:ready'),
+  worktreeStatus: call('worktree:status'),
+  worktreeMerge: call('worktree:merge'),
+  worktreeRemove: call('worktree:remove'),
   onGithubProgress: (listener) => {
     const wrapped = (_event, payload) => listener(payload);
     ipcRenderer.on('github:progress', wrapped);

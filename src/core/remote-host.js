@@ -54,7 +54,8 @@ const cut = (value, max) => String(value == null ? '' : value).slice(0, max);
  * @param {string} o.platform process.platform.
  * @param {string} o.version The app's version.
  * @param {string} o.permissionMode 'auto' or 'ask'.
- * @param {object} o.sessions The app's local state: session id -> { cwd, createdAt }.
+ * @param {object} o.sessions The app's local state: session id -> { cwd, folder, createdAt }. A session
+ *   in a worktree works in `cwd` but belongs to `folder`: a phone is offered the folder.
  * @param {string} [o.lastCwd] The folder picked last.
  * @param {Array} [o.approvals] { callId, sessionId, runId, tool, title, detail, always }.
  * @returns {{ state: object, folderPaths: Map<string, string> }}
@@ -75,14 +76,17 @@ function buildHostState({ name, platform, version, permissionMode, sessions, las
     folders.push({ id, name: cut(folderName(cwd), 80) });
   };
   offer(lastCwd);
-  for (const [, entry] of local) offer(entry.cwd);
+  // A worktree session's home is the folder it was made from: a phone's new
+  // session goes there, never into another session's worktree.
+  const home = (entry) => (typeof entry.folder === 'string' && path.isAbsolute(entry.folder) ? entry.folder : entry.cwd);
+  for (const [, entry] of local) offer(home(entry));
 
   const state = {
     name: cut(name, 60),
     platform: PLATFORMS[platform] || '',
     version: cut(version, 20),
     permission_mode: permissionMode === 'auto' ? 'auto' : 'ask',
-    sessions: local.slice(0, MAX_SESSIONS).map(([id, entry]) => ({ id, folder: cut(folderName(entry.cwd), 80) })),
+    sessions: local.slice(0, MAX_SESSIONS).map(([id, entry]) => ({ id, folder: cut(folderName(home(entry)), 80) })),
     folders,
     approvals: (Array.isArray(approvals) ? approvals : []).filter((a) => a && a.callId).slice(0, MAX_APPROVALS)
       .map((a) => ({

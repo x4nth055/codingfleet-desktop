@@ -312,3 +312,18 @@ test('the QR code is black on white, with white all around it', () => {
   assert.ok(modules > 100);
   assert.equal(/<script|style=|href=/.test(svg), false);
 });
+
+test('a session in a worktree is offered under the folder it was made from, never the worktree', () => {
+  const root = path.join(os.tmpdir(), 'cf-remote-host-wt');
+  const shop = path.join(root, 'shop');
+  const worktree = path.join(root, '.codingfleet', 'worktrees', 'shop-1a2b3c4d', 'fix-login-0f0f');
+  const { state, folderPaths } = buildHostState({
+    sessions: {
+      S1: { cwd: worktree, folder: shop, createdAt: 2 },
+      S2: { cwd: shop, createdAt: 1 },
+    },
+  });
+  assert.deepEqual(state.sessions, [{ id: 'S1', folder: 'shop' }, { id: 'S2', folder: 'shop' }]);
+  assert.deepEqual(state.folders.map((f) => f.name), ['shop']);
+  assert.deepEqual([...folderPaths.values()], [shop], 'a phone\'s new session goes to the folder');
+});

@@ -380,9 +380,13 @@ function renderComposer() {
   const sandbox = session ? session.executor !== 'client' : S.draftSandbox;
   const cwd = session ? local(session.id).cwd : (sandbox ? null : S.draftCwd);
   const folder = $('folderButton');
+  // A session in a worktree is shown by its folder, with the branch beside it.
+  const home = session ? homeOf(session.id) : cwd;
+  const branchTag = sandbox ? null : worktreeTag(session ? session.id : null);
   folder.replaceChildren(
     icon(sandbox ? 'sparkle' : 'folder'),
-    el('span', null, sandbox ? cloudButtonLabel(session) : cwd ? baseName(cwd) : 'Choose folder'),
+    el('span', null, sandbox ? cloudButtonLabel(session) : home ? baseName(home) : 'Choose folder'),
+    ...(branchTag ? [branchTag] : []),
     icon('caret', 'icon caret'),
   );
   folder.title = sandbox ? cloudButtonTitle(session) : (cwd || 'Choose where this session runs');
@@ -502,6 +506,8 @@ function ensureGit() {
     S.gitFor = tag;
     S.git = { ...summary, stamp: ++gitStamp };
     renderChanges();
+    // Only now is it known whether the folder can have a worktree: its tag beside the folder's name.
+    if (!target.sessionId && typeof worktreeWanted === 'function' && worktreeWanted(target.cwd)) renderComposer();
   }).catch(() => {
     if (gitFetching === tag) gitFetching = null;
     // A folder that vanished, or a slow repository: ask again later, not in a
@@ -1098,7 +1104,10 @@ async function sendMessage() {
       if (sandboxSpec && !(await specReadyToSend(sandboxSpec))) return;
       let session;
       try {
-        session = await call(cf.createSession, { cwd, model: S.model, label: text, sandboxSpec });
+        // A git worktree of its own, when chosen for this folder (12-worktree.js).
+        const worktree = Boolean(cwd) && draftWorktree();
+        if (worktree) flashHint('Making a git worktree for this session…', 8000);
+        session = await call(cf.createSession, { cwd, model: S.model, label: text, sandboxSpec, worktree });
       } catch (err) {
         if (err.code === 'spec_not_found') {
           specVanished();
@@ -1107,7 +1116,7 @@ async function sendMessage() {
         }
         throw err;
       }
-      S.init.state.sessions[session.id] = { cwd: cwd || null, label: text.slice(0, 80) };
+      S.init.state.sessions[session.id] = session.local || { cwd: cwd || null, label: text.slice(0, 80) };
       S.sessions.unshift(session);
       S.transcripts.set(session.id, []);
       S.loaded.add(session.id);

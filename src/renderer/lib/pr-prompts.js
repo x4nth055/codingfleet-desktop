@@ -48,7 +48,66 @@
       ...steps.map((step, i) => `${i + 1}. ${step}`)].join('\n');
   }
 
-  const api = { reviewPrompt, createPrompt };
+  // Where the branch is pushed: in a fork the pull request goes upstream, the branch to origin.
+  const pushTo = (repo) => (repo.remote === 'upstream' ? 'origin' : repo.remote);
+
+  /**
+   * Fix the checks that fail on the branch's own pull request.
+   * @param {{ slug: string, remote: string }} repo
+   * @param {{ number: number, title: string, url: string, head: string }} pr
+   * @param {string[]} failing The names of the checks that failed.
+   */
+  function fixChecksPrompt(repo, pr, failing = []) {
+    const slug = repo.slug;
+    const names = failing.slice(0, 8).map((name) => `"${name}"`).join(', ');
+    return [
+      `The checks of my pull request #${pr.number} ("${pr.title}") in ${slug} fail${names ? `: ${names}` : ''}. Fix them: ${pr.url}`,
+      '',
+      `1. See which failed with \`gh pr checks ${pr.number} --repo ${slug}\`, and read why with \`gh run view <run id> --repo ${slug} --log-failed\` (the run id is in the check's link). A check from another service has its details at its link.`,
+      '2. Find the cause in the code. Run the same command the check runs here, when you can, to see it fail and then pass. Fix the cause, not the test, unless the test itself is wrong; say so if it is.',
+      `3. Commit the fix on this branch (${pr.head}) and push it: \`git push ${pushTo(repo)} HEAD\`. No force push.`,
+      `4. Tell me what was wrong and what you changed. The checks start again by themselves; \`gh pr checks ${pr.number} --repo ${slug}\` shows them.`,
+    ].join('\n');
+  }
+
+  /**
+   * Take up what reviewers asked for on the branch's own pull request.
+   * @param {{ slug: string, remote: string }} repo
+   * @param {{ number: number, title: string, url: string, head: string }} pr
+   */
+  function addressReviewPrompt(repo, pr) {
+    const slug = repo.slug;
+    return [
+      `Reviewers commented on my pull request #${pr.number} ("${pr.title}") in ${slug}. Address what they asked for: ${pr.url}`,
+      '',
+      `1. Read the reviews and the discussion with \`gh pr view ${pr.number} --repo ${slug} --comments\`, and the comments on lines of code with \`gh api repos/${slug}/pulls/${pr.number}/comments\`.`,
+      '2. Make the changes asked for. Where you think a comment is wrong, or it asks a question, do not change the code for it: tell me, and say what you would answer.',
+      `3. Commit on this branch (${pr.head}) and push: \`git push ${pushTo(repo)} HEAD\`. No force push.`,
+      '4. Give me a list: each comment, and what you did about it.',
+      '',
+      'Do not reply to or resolve anything on GitHub until I say so.',
+    ].join('\n');
+  }
+
+  /**
+   * The branch's own pull request conflicts with its base: merge the base in.
+   * @param {{ slug: string, remote: string }} repo
+   * @param {{ number: number, title: string, url: string, head: string, base: string }} pr
+   */
+  function conflictsPrompt(repo, pr) {
+    const slug = repo.slug;
+    const base = pr.base || 'the base branch';
+    return [
+      `My pull request #${pr.number} ("${pr.title}") in ${slug} has conflicts with ${base}. Resolve them: ${pr.url}`,
+      '',
+      `1. If there are uncommitted changes, stop and ask me first. Otherwise bring ${base} in: \`git fetch ${repo.remote} ${base}\`, then \`git merge ${repo.remote}/${base}\`. Merge, do not rebase: the branch is already pushed.`,
+      '2. Resolve each conflict by understanding both sides, keeping what each meant. Where they truly disagree, ask me.',
+      `3. Run the tests, then commit the merge and push: \`git push ${pushTo(repo)} HEAD\`. No force push.`,
+      '4. Tell me which files conflicted and how you resolved each.',
+    ].join('\n');
+  }
+
+  const api = { reviewPrompt, createPrompt, fixChecksPrompt, addressReviewPrompt, conflictsPrompt };
   root.CF_PR_PROMPTS = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 }(typeof window !== 'undefined' ? window : globalThis));

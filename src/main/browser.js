@@ -518,7 +518,16 @@ function createBrowser({ getWindow, send, log, onImage, policy = () => ({}), par
       const area = pageArea();
       rect = { x: area.x, y: 0, width: area.width, height: area.height };
     }
-    let image = await (rect ? contents.capturePage(rect) : contents.capturePage());
+    const capture = () => (rect ? contents.capturePage(rect) : contents.capturePage());
+    let image;
+    try {
+      image = await capture();
+    } catch {
+      // A page loaded again a moment ago (parked, revive) may not have drawn
+      // its first frame yet: Chromium then has nothing to copy. Once more, later.
+      await settle(500);
+      image = await capture();
+    }
     if (image.isEmpty()) return { output: 'The page could not be captured: is the app window minimized?', is_error: true };
     const size = image.getSize();
     const long = Math.max(size.width, size.height);

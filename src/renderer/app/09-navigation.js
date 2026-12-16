@@ -17,10 +17,12 @@ function rememberOpenSession() {
 function recentFolderList({ limit = 6, exclude = [] } = {}) {
   const when = (s) => new Date(s.last_used_at || s.last_message_at || s.created_at).getTime() || 0;
   const uses = S.sessions
-    .filter((s) => s.executor === 'client' && local(s.id).cwd)
-    .map((s) => ({ cwd: local(s.id).cwd, at: when(s) }));
+    .filter((s) => s.executor === 'client' && homeOf(s.id))
+    .map((s) => ({ cwd: homeOf(s.id), at: when(s) }));
+  // A worktree is never a recent folder: the folder it was made from is.
   for (const saved of Object.values((S.init && S.init.state.sessions) || {})) {
-    if (saved && saved.cwd) uses.push({ cwd: saved.cwd, at: Number(saved.createdAt) || 0 });
+    const home = saved && (saved.folder || saved.cwd);
+    if (home) uses.push({ cwd: home, at: Number(saved.createdAt) || 0 });
   }
   if (S.init && S.init.state.lastCwd) uses.push({ cwd: S.init.state.lastCwd, at: Number.MAX_SAFE_INTEGER });
   return CF_SESSION_TOOLS.recentFolders(uses, { limit, exclude });
@@ -442,7 +444,7 @@ function openFolderMenu() {
   };
 
   if (session) {
-    const cwd = local(session.id).cwd;
+    const cwd = homeOf(session.id);
     list.append(el('div', 'menu-group', 'This session'));
     list.append(option(
       session.executor === 'client' ? 'folder' : 'sparkle',
@@ -450,9 +452,11 @@ function openFolderMenu() {
       session.executor === 'client'
         ? (cwd || 'This session was started on another computer')
         : cloudButtonTitle(session),
-      true,
+      !sessionWorktree(session.id),
       () => { if (cwd) cf.openFolder(cwd); },
     ));
+    // Its git worktree: the branch, merging it back, removing it (12-worktree.js).
+    worktreeSessionItems(session, option, list);
     // A cloud session: which sandbox it works in, and moving it (12-sandboxes.js).
     sandboxPlaceItems(session, option, list);
     list.append(el('div', 'menu-group', 'New session'));
@@ -484,6 +488,8 @@ function openFolderMenu() {
       }
     }));
   }
+  // A git worktree for the new session: off unless chosen (12-worktree.js).
+  if (!session) worktreeDraftItems(option, list);
   menu.hidden = false;
 }
 

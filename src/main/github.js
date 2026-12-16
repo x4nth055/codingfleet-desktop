@@ -6,9 +6,11 @@
 // or post a review: that is GitHub's API. `gh` speaks it and keeps its own
 // sign-in, so this app never holds a GitHub token. What lives here: finding
 // `gh` (a fresh install is not on this process's PATH yet), installing it,
-// signing in through the browser, and reading a repository's pull requests.
-// Creating and reviewing them is the agent's job: it runs `gh` in its shell,
-// which finds the same binary because the folder it is in joins PATH.
+// signing in through the browser, reading a repository's pull requests with
+// their checks, and the two things the user does by a button: marking a draft
+// ready for review, and merging. Creating, reviewing and fixing them is the
+// agent's job: it runs `gh` in its shell, which finds the same binary because
+// the folder it is in joins PATH.
 // ---------------------------------------------------------------------------
 const { execFile, spawn } = require('child_process');
 const fs = require('fs');
@@ -329,7 +331,86 @@ function slimPr(pr, me) {
   };
 }
 
+// What the branch's own pull request also says: its checks, whether it can be
+// merged, and who reviewed it.
+const CURRENT_FIELDS = `${PR_FIELDS},state,statusCheckRollup,mergeable,mergeStateStatus,reviews`;
+
+// A check that ended this way failed; one that ended any other way did not.
+const FAILED = new Set(['FAILURE', 'ERROR', 'CANCELLED', 'TIMED_OUT', 'ACTION_REQUIRED', 'STARTUP_FAILURE', 'STALE']);
+const QUIET = new Set(['SKIPPED', 'NEUTRAL']);
+
+/**
+ * A pull request's checks, counted: GitHub Actions runs (CheckRun) and the
+ * older commit statuses (StatusContext) alike.
+ * @returns {{ total: number, passed: number, failed: number, pending: number, skipped: number,
+ *   failing: string[], state: 'none'|'pending'|'fail'|'pass' }}
+ */
+function summarizeChecks(rollup) {
+  const out = { total: 0, passed: 0, failed: 0, pending: 0, skipped: 0, failing: [] };
+  for (const check of Array.isArray(rollup) ? rollup : []) {
+    if (!check || typeof check !== 'object') continue;
+    out.total += 1;
+    const name = String(check.name || check.context || check.workflowName || 'check').slice(0, 120);
+    let outcome;
+    if (check.__typename === 'StatusContext' || ('state' in check && !('conclusion' in check))) {
+      const state = String(check.state || '').toUpperCase();
+      outcome = state === 'SUCCESS' ? 'pass' : FAILED.has(state) ? 'fail' : 'pending';
+    } else if (String(check.status || '').toUpperCase() !== 'COMPLETED') {
+      outcome = 'pending';
+    } else {
+      const conclusion = String(check.conclusion || '').toUpperCase();
+      outcome = FAILED.has(conclusion) ? 'fail' : QUIET.has(conclusion) ? 'skipped' : 'pass';
+    }
+    if (outcome === 'pass') out.passed += 1;
+    else if (outcome === 'fail') {
+      out.failed += 1;
+      if (!out.failing.includes(name)) out.failing.push(name);
+    } else if (outcome === 'pending') out.pending += 1;
+    else out.skipped += 1;
+  }
+  out.state = !out.total ? 'none' : out.failed ? 'fail' : out.pending ? 'pending' : 'pass';
+  return out;
+}
+
+// What the branch's pull request adds to the list's fields.
+function slimCurrent(pr, me) {
+  const slim = slimPr(pr, me);
+  const reviews = (Array.isArray(pr.reviews) ? pr.reviews : [])
+    .filter((r) => r && r.author && r.author.login !== slim.author);
+  return {
+    ...slim,
+    checks: summarizeChecks(pr.statusCheckRollup),
+    // MERGEABLE, CONFLICTING or UNKNOWN (GitHub still working it out).
+    mergeable: pr.mergeable || 'UNKNOWN',
+    // CLEAN, BLOCKED (a rule says no yet), BEHIND, DIRTY (conflicts), UNSTABLE (checks failing)...
+    mergeState: pr.mergeStateStatus || 'UNKNOWN',
+    // Reviews by others that said something: what "Address the review" takes up.
+    reviewed: reviews.filter((r) => r.state === 'CHANGES_REQUESTED' || r.state === 'COMMENTED').length,
+  };
+}
+
 const defaultBranches = new Map(); // slug -> branch
+const mergeMethods = new Map();    // slug -> { methods: ['squash', 'merge', 'rebase'], at }
+const METHODS_FRESH_MS = 10 * 60_000;
+
+// The ways the repository lets a pull request be merged, its own order kept
+// (squash first when allowed: what most repositories that allow it prefer).
+async function methodsOf(slug) {
+  const known = mergeMethods.get(slug);
+  if (known && Date.now() - known.at < METHODS_FRESH_MS) return known.methods;
+  const res = await gh(['repo', 'view', slug, '--json', 'squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed']);
+  let methods = ['squash', 'merge', 'rebase'];
+  if (res.ok) {
+    try {
+      const allowed = JSON.parse(res.out);
+      methods = [
+        allowed.squashMergeAllowed && 'squash', allowed.mergeCommitAllowed && 'merge', allowed.rebaseMergeAllowed && 'rebase',
+      ].filter(Boolean);
+    } catch { /* all three, and GitHub says no to the ones it does not allow */ }
+  }
+  mergeMethods.set(slug, { methods, at: Date.now() });
+  return methods;
+}
 
 /**
  * The open pull requests of the folder's repository, the one for the branch
@@ -348,7 +429,7 @@ async function pulls(root) {
   const [list, current, view] = await Promise.all([
     gh(['pr', 'list', ...target, '--state', 'open', '--limit', '40', '--json', PR_FIELDS], { cwd: root }),
     // The pull request of the branch checked out here, open or not.
-    branch ? gh(['pr', 'view', branch, ...target, '--json', `${PR_FIELDS},state`], { cwd: root }) : { ok: false },
+    branch ? gh(['pr', 'view', branch, ...target, '--json', CURRENT_FIELDS], { cwd: root }) : { ok: false },
     known ? null : gh(['repo', 'view', repo.slug, '--json', 'defaultBranchRef', '--jq', '.defaultBranchRef.name']),
   ]);
   if (!list.ok) throw new Error(list.err.split('\n').pop() || 'Could not list pull requests.');
@@ -365,14 +446,49 @@ async function pulls(root) {
   try { parsed = JSON.parse(list.out || '[]'); } catch { /* an empty list */ }
   let branchPr = null;
   if (current.ok) {
-    try { branchPr = slimPr(JSON.parse(current.out), user); } catch { /* none */ }
+    try { branchPr = slimCurrent(JSON.parse(current.out), user); } catch { /* none */ }
   }
   const prs = parsed.map((pr) => slimPr(pr, user));
   // Waiting on me first, then the newest.
   prs.sort((a, b) => (b.askedOfMe - a.askedOfMe) || String(b.updatedAt).localeCompare(String(a.updatedAt)));
-  return { repo, user, branch, base, ahead, current: branchPr, prs };
+  const methods = branchPr && branchPr.state === 'OPEN' ? await methodsOf(repo.slug) : [];
+  return { repo, user, branch, base, ahead, current: branchPr, prs, methods };
+}
+
+const PR_NUMBER = (value) => {
+  const n = Number(value);
+  if (!Number.isInteger(n) || n <= 0 || n > 1e9) throw new Error('No such pull request.');
+  return n;
+};
+
+/**
+ * Merges a pull request on GitHub, the way the user picked. Only GitHub is
+ * changed: no local branch is deleted or checked out (a worktree's branch may
+ * be checked out here, and its base in another folder).
+ */
+async function merge(root, { number, method } = {}) {
+  if (!(await locate())) throw new Error('The GitHub CLI is not installed.');
+  const repo = await githubRepo(root);
+  if (!repo) throw new Error('This folder has no GitHub remote.');
+  const n = PR_NUMBER(number);
+  const allowed = await methodsOf(repo.slug);
+  const how = allowed.includes(method) ? method : allowed[0];
+  if (!how) throw new Error(`${repo.slug} does not allow merging pull requests from here.`);
+  const res = await gh(['pr', 'merge', String(n), '--repo', repo.slug, `--${how}`], { cwd: root, timeout: 60_000 });
+  if (!res.ok) throw new Error(res.err.split('\n').filter(Boolean).pop() || 'GitHub did not merge the pull request.');
+  return { merged: true, method: how };
+}
+
+/** A draft, marked ready for review. */
+async function ready(root, { number } = {}) {
+  if (!(await locate())) throw new Error('The GitHub CLI is not installed.');
+  const repo = await githubRepo(root);
+  if (!repo) throw new Error('This folder has no GitHub remote.');
+  const res = await gh(['pr', 'ready', String(PR_NUMBER(number)), '--repo', repo.slug], { cwd: root });
+  if (!res.ok) throw new Error(res.err.split('\n').filter(Boolean).pop() || 'GitHub did not mark it ready.');
+  return { ready: true };
 }
 
 module.exports = {
-  status, pulls, install, signIn, cancelSignIn, signOut, locate, parseRemote, deviceCode,
+  status, pulls, merge, ready, install, signIn, cancelSignIn, signOut, locate, parseRemote, deviceCode, summarizeChecks, slimCurrent,
 };

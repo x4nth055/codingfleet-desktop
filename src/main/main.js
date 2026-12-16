@@ -42,6 +42,7 @@ const { Run } = require('../core/runner');
 const { Watches } = require('../core/watch');
 const { RecoveryStore } = require('../core/recovery-store');
 const { revertRun } = require('../core/undo');
+const worktrees = require('../core/worktrees');
 
 // Development flags: --open=<session id>, --screenshot=<file.png>,
 // --shot-delay=<ms>, --shot-menu=models|permissions|settings,
@@ -179,7 +180,8 @@ const memoryJobs = new MemoryJobs({ warn: (message) => log.warn(`project memory:
 function sessionFolders() {
   const seen = new Map();
   for (const session of Object.values(state.sessions || {})) {
-    const cwd = session && session.cwd;
+    // A worktree session's memory is its folder's, not the worktree's.
+    const cwd = homeFolderOf(session);
     if (typeof cwd !== 'string' || !cwd) continue;
     const key = projectMemory.FOLDS_CASE ? path.resolve(cwd).toLowerCase() : path.resolve(cwd);
     if (!seen.has(key)) seen.set(key, cwd);
@@ -205,13 +207,22 @@ function prepareAllMemorySoon() {
 function memoryDirsFor(sessionId, cwd) {
   const settings = memorySettings();
   if (!settings.enabled || !cwd) return [];
-  return [(state.sessions[sessionId] || {}).memoryDir, memoryDirOf(cwd, settings)].filter(Boolean);
+  const local = state.sessions[sessionId] || {};
+  // A session in a worktree keeps the memory of the folder it came from.
+  return [local.memoryDir, memoryDirOf(local.folder || cwd, settings)].filter(Boolean);
 }
 
 // The folder Preferences is asked about: the one given, else the session's.
 function memoryFolderOf({ sessionId, cwd } = {}) {
   const local = state.sessions[sessionIdOf(sessionId)] || {};
-  return typeof cwd === 'string' && cwd ? cwd : local.cwd || null;
+  return typeof cwd === 'string' && cwd ? cwd : homeFolderOf(local);
+}
+
+// The folder a session belongs to: the one the user chose. A session in a
+// worktree works in the worktree (cwd) but belongs to the folder it was made
+// from (folder): its memory, its place in the sidebar, the phones' list.
+function homeFolderOf(local) {
+  return (local && (local.folder || local.cwd)) || null;
 }
 
 // What Preferences shows. `found` is { current, projects } from the thread.
@@ -483,7 +494,7 @@ function projectInstructions(cwd) {
   return null;
 }
 
-function systemMessage(cwd, memory) {
+function systemMessage(cwd, memory, worktree = null) {
   const os = { win32: 'Windows', darwin: 'macOS', linux: 'Linux' }[process.platform] || process.platform;
   const shellNote = tools.SHELL.unix
     ? `${tools.SHELL.name}. Use Unix commands and forward slashes in paths.`
@@ -494,6 +505,16 @@ function systemMessage(cwd, memory) {
     `Operating system: ${os}. Shell for run_command and execute_code: ${shellNote}`,
     'Read files before you change them. Keep your answers short.',
   ];
+  if (worktree) {
+    lines.push(
+      '',
+      `This session works in a git worktree of its own, on the branch ${worktree.branch}, made from `
+        + `${worktree.base ? `the branch ${worktree.base}` : `the commit ${worktree.baseCommit.slice(0, 12)}`} of ${worktree.folder}.`,
+      'Work and commit only in the working directory above, on that branch. Do not change files in '
+        + `${worktree.folder} itself, and do not check out another branch: other sessions may be working there.`,
+      'Files git does not track (.env, installed packages) are not copied to a worktree: install dependencies here if a command needs them.',
+    );
+  }
   // The coding CLIs the user switched on for agents (Settings > Coding agents).
   const clis = codingAgents.instructions();
   if (clis) lines.push('', clis);
@@ -1775,8 +1796,11 @@ function registerIpc() {
     const copy = await api.duplicateSession(sessionId);
     // The copy works where the original did.
     const local = state.sessions[sessionId] || {};
+    // A session in a worktree: the copy works in it too, but does not own it
+    // (removing the worktree is the original's to do, and moves both out).
     state.sessions[copy.id] = {
       cwd: local.cwd || null, model: local.model, label: copy.title || local.label || '', createdAt: Date.now(),
+      ...(local.folder ? { folder: local.folder } : {}),
     };
     saveState();
     return copy;
@@ -1788,9 +1812,20 @@ function registerIpc() {
     // Its cloud commands are gone with it: nothing left to ask about every minute.
     cloudJobs.delete(sessionId);
     for (const key of cloudTails.keys()) if (key.startsWith(`${sessionId} `)) cloudTails.delete(key);
+    // Its worktree goes with it when nothing would be lost and no other
+    // session works there; otherwise it stays, and the window says where.
+    const wt = worktrees.clean((state.sessions[sessionId] || {}).worktree);
     delete state.sessions[sessionId];
     saveState();
-    return result;
+    if (!wt) return result;
+    if (sessionsIn(wt).length) return { ...result, worktreeKept: { path: wt.path, branch: wt.branch, reason: 'in_use' } };
+    try {
+      await worktrees.remove(wt);
+      log.info(`worktree ${wt.branch} removed with its session`);
+      return { ...result, worktreeRemoved: { branch: wt.branch } };
+    } catch (err) {
+      return { ...result, worktreeKept: { path: wt.path, branch: wt.branch, reason: err.code || 'error', message: err.message } };
+    }
   });
   handle('api:getSettings', () => api.getSettings());
   handle('api:updateSettings', (body) => api.updateSettings(body));
@@ -2033,6 +2068,20 @@ function registerIpc() {
     if (!root) throw new Error('This folder is not a git repository.');
     return github.pulls(root);
   });
+  // The two things done on GitHub by a button, not by the agent: both say
+  // first what they will do (12-github.js).
+  handle('github:merge', async ({ number, method, ...arg } = {}) => {
+    const root = await githubRoot(arg);
+    if (!root) throw new Error('This folder is not a git repository.');
+    const done = await github.merge(root, { number, method });
+    log.info(`pull request #${number} merged from the app (${done.method})`);
+    return done;
+  });
+  handle('github:ready', async ({ number, ...arg } = {}) => {
+    const root = await githubRoot(arg);
+    if (!root) throw new Error('This folder is not a git repository.');
+    return github.ready(root, { number });
+  });
   handle('github:install', () => github.install((line) => send('github:progress', { stage: 'install', line })));
   handle('github:signIn', () => github.signIn(({ code, url, message }) => send('github:progress', { stage: 'code', code, url, message })));
   handle('github:cancelSignIn', () => github.cancelSignIn());
@@ -2048,40 +2097,105 @@ function registerIpc() {
 
   // No folder means a cloud sandbox: the tools run on CodingFleet's servers
   // instead of this computer, and nothing here is read or changed.
-  handle('session:create', async ({ cwd, model, label, sandboxSpec }) => {
+  // `worktree`: the session gets a git worktree of its own (core/worktrees.js),
+  // made from what is committed in the folder. Off unless the user asks.
+  handle('session:create', async ({ cwd, model, label, sandboxSpec, worktree: wantWorktree }) => {
     if (cwd) {
       // A folder, as session:setFolder asks: not a file, and not something that is not a path.
       let isDir = false;
       try { isDir = typeof cwd === 'string' && fs.statSync(cwd).isDirectory(); } catch { /* gone */ }
       if (!isDir) throw new Error('Choose a folder that exists.');
     }
-    const memory = cwd ? prepareMemory(cwd) : null;
-    const session = await api.createSession({
-      executor: cwd ? 'client' : 'sandbox',
-      model: model || 'auto',
-      system_message: cwd ? systemMessage(cwd, memory) : undefined,
-      // parallel_agents: the agent may hand tasks to sub-agents. In a folder
-      // session their coding tools run here too, through the same approvals.
-      capabilities: { code_execution: true, web_access: true, parallel_agents: true, ...optionalCapabilities() },
-      // How a cloud session's sandbox is built. Sent only when chosen: a
-      // server without sandbox specs refuses the field.
-      sandbox_spec: !cwd && sandboxSpec ? idOf(sandboxSpec) : undefined,
-    });
+    const folder = cwd || null;
+    const wt = folder && wantWorktree === true
+      ? await worktrees.create({ folder, label, log: (message) => log.warn(message) })
+      : null;
+    // Where the agent works: the worktree's copy of the folder, or the folder.
+    const workDir = wt ? wt.dir : folder;
+    const memory = folder ? prepareMemory(folder) : null;
+    let session;
+    try {
+      session = await api.createSession({
+        executor: folder ? 'client' : 'sandbox',
+        model: model || 'auto',
+        system_message: folder ? systemMessage(workDir, memory, wt ? { ...wt, folder } : null) : undefined,
+        // parallel_agents: the agent may hand tasks to sub-agents. In a folder
+        // session their coding tools run here too, through the same approvals.
+        capabilities: { code_execution: true, web_access: true, parallel_agents: true, ...optionalCapabilities() },
+        // How a cloud session's sandbox is built. Sent only when chosen: a
+        // server without sandbox specs refuses the field.
+        sandbox_spec: !folder && sandboxSpec ? idOf(sandboxSpec) : undefined,
+      });
+    } catch (err) {
+      // No session, so no use for its worktree: nothing was done in it yet.
+      if (wt) worktrees.remove(wt, { force: true }).catch((e) => log.warn(`worktree: ${e.message}`));
+      throw err;
+    }
+    if (wt) log.info(`session ${session.id} works in a worktree on ${wt.branch}`);
     state.sessions[session.id] = {
-      cwd: cwd || null, label: String(label || '').slice(0, 80), createdAt: Date.now(),
+      cwd: workDir, label: String(label || '').slice(0, 80), createdAt: Date.now(),
+      ...(wt ? { folder, worktree: worktrees.clean(wt) } : {}),
       // The memory folder this session's system message names, kept because
       // the user may move memory elsewhere while the session goes on.
       ...(memory ? { memoryDir: memory.dir } : {}),
     };
-    if (cwd) state.lastCwd = cwd;
+    if (folder) state.lastCwd = folder;
     saveState();
     // So the window can say the project's own instructions are in use.
-    const project = cwd ? projectInstructions(cwd) : null;
+    const project = workDir ? projectInstructions(workDir) : null;
     return {
       ...session,
       agentsFile: project ? project.name : null,
       memoryEntries: memory ? projectMemory.entryFiles(memory.dir).length : null,
+      // What this app keeps of the session: the window keeps the same.
+      local: state.sessions[session.id],
     };
+  });
+
+  // ── A session's worktree ───────────────────────────────────────────────
+  const worktreeOf = (sessionId) => {
+    const id = sessionIdOf(sessionId);
+    const local = state.sessions[id];
+    const wt = local && worktrees.clean(local.worktree);
+    if (!wt) throw new Error('This session does not work in a worktree.');
+    return { id, local, wt };
+  };
+  // The sessions working inside a worktree: the one that made it, and its copies.
+  const sessionsIn = (wt) => Object.entries(state.sessions)
+    .filter(([, local]) => local && typeof local.cwd === 'string' && tools.isInside(wt.path, local.cwd))
+    .map(([id]) => id);
+  // The worktree is gone: its sessions work in the folder itself again.
+  const leaveWorktree = (wt) => {
+    for (const id of sessionsIn(wt)) {
+      const local = state.sessions[id];
+      local.cwd = local.folder || wt.root;
+      delete local.folder;
+      delete local.worktree;
+    }
+    gitCache.clear();
+    saveState();
+  };
+  handle('worktree:status', (sessionId) => worktrees.status(worktreeOf(sessionId).wt));
+  // The branch into the folder's base branch: the work lands where the user is.
+  handle('worktree:merge', async (sessionId) => {
+    const { id, wt } = worktreeOf(sessionId);
+    if (runs.has(id)) throw new Error('Wait for the run in this session to finish first.');
+    const result = await worktrees.merge(wt);
+    log.info(`worktree ${wt.branch} merged into ${wt.base} (${result.commits} commits)`);
+    gitCache.clear();
+    return { ...result, status: await worktrees.status(wt) };
+  });
+  // Without `force`, only when nothing would be lost (core/worktrees.js).
+  handle('worktree:remove', async ({ sessionId, force } = {}) => {
+    const { id, wt } = worktreeOf(sessionId);
+    const inside = sessionsIn(wt);
+    if (inside.some((other) => runs.has(other))) throw new Error('Wait for the run in this worktree to finish first.');
+    // Commands still running there hold its files: Windows will not delete them.
+    for (const other of inside) backgroundJobs.stopAll(other);
+    await worktrees.remove(wt, { force: force === true });
+    log.info(`worktree ${wt.branch} removed${force === true ? ', with what it had' : ''}`);
+    leaveWorktree(wt);
+    return state.sessions[id];
   });
 
   handle('session:setModel', ({ sessionId, model }) => {
@@ -2099,7 +2213,12 @@ function registerIpc() {
     if (!isDir) throw new Error('Choose a folder that exists.');
     const local = { ...(state.sessions[id] || {}) };
     // Another project: the first one's memory folder is no longer this session's.
-    if (local.cwd && path.resolve(local.cwd) !== path.resolve(cwd)) delete local.memoryDir;
+    if (local.cwd && path.resolve(homeFolderOf(local)) !== path.resolve(cwd)) delete local.memoryDir;
+    // Another folder is not the worktree: that stays on disk, as made.
+    if (local.cwd && path.resolve(local.cwd) !== path.resolve(cwd)) {
+      delete local.folder;
+      delete local.worktree;
+    }
     state.sessions[id] = { ...local, cwd };
     saveState();
     return true;
