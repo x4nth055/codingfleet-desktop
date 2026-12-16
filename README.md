@@ -326,6 +326,7 @@ npm run test:worktree-ui    # worktrees and pull requests in the real window
 npm run test:memory      # the sessions kept in memory, in the real window
 npm run e2e:memory       # the real app against a scripted API: memory, pictures, a run, the browser
 npm run e2e              # a real run on codingfleet.com (needs CODINGFLEET_API_KEY)
+E2E_REPO_DIR=... npm run e2e:worktree  # a worktree session to a merged pull request: a real model, GitHub and CI (use a throwaway repository)
 ```
 
 ## Build it yourself

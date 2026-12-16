@@ -1,7 +1,7 @@
 {
   "name": "codingfleet-desktop",
   "productName": "CodingFleet",
-  "version": "1.5.2",
+  "version": "1.5.3",
   "description": "The CodingFleet coding agent on your desktop.",
   "license": "MIT",
   "main": "src/main/main.js",
@@ -31,6 +31,7 @@
     "test:browser-emulation": "electron test/browser-emulation.cjs",
     "test:worktree-ui": "electron test/worktree-ui.cjs",
     "test:worktree-main": "electron test/worktree-main.cjs",
+    "e2e:worktree": "electron test/e2e-worktree-pr.cjs",
     "e2e:memory": "node test/e2e-memory.mjs",
     "e2e:project-memory": "electron test/e2e-project-memory.cjs",
     "shot": "electron . --screenshot=shot.png",
