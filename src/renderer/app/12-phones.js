@@ -507,17 +507,17 @@ async function runFromPhone(request) {
     // The main process stopped waiting: a run started now would be one the phone was told failed.
     if (Date.now() > request.expires) throw new Error('This computer took too long to answer.');
     const bubble = { type: 'user', text, at: nowIso(), files: [], from: request.from || 'Phone' };
+    dropLimitStops(id);
     transcriptOf(id).push(bubble);
     dropWatch(id);
-    S.running.set(id, { runId: null, started: Date.now(), turnStart: transcriptOf(id).length });
+    const sent = { message: text, model, executor: 'client', files: Array.isArray(request.files) ? request.files : [] };
+    S.running.set(id, { runId: null, started: Date.now(), turnStart: transcriptOf(id).length, sent });
     started = true;
     const session = S.sessions.find((s) => s.id === id);
     if (session) session.last_used_at = nowIso();
     renderSidebar();
     if (id === S.current) renderMain();
-    await call(cf.startRun, {
-      sessionId: id, message: text, model, executor: 'client', files: Array.isArray(request.files) ? request.files : [],
-    });
+    await call(cf.startRun, { sessionId: id, ...sent });
     S.init.state.sessions[id] = { ...local(id), model };
     notePhoneMessage(id, bubble);
     loadCredits(); // the run now holds one of the account's run slots

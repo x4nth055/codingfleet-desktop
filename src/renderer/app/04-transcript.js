@@ -344,6 +344,9 @@ function renderItem(item) {
         node.append(' ', link);
       }
       break;
+    case 'limit-stop':
+      node = renderLimitStop(item);
+      break;
     case 'compaction':
       node = compactionChip(item);
       break;

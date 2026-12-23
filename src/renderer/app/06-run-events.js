@@ -236,10 +236,16 @@ function onRunEvent(payload) {
         if (sessionId === S.current) renderTranscript();
       }
       break;
-    case 'client.error':
-      addItem(sessionId, { type: 'error', text: data.message, link: data.link || null });
+    case 'client.error': {
+      const stopped = limitStopItem(sessionId, data);
+      // The card says why itself, and a message that goes on waiting needs no error.
+      if (data.code !== 'pool_cap' || !stopped) {
+        if (!stopped || !stopped.waited) addItem(sessionId, { type: 'error', text: data.message, link: data.link || null });
+      }
+      if (stopped) addLimitStop(stopped);
       noteTrialCap(data);
       break;
+    }
     case 'client.finished':
       finishRun(sessionId);
       break;
@@ -309,8 +315,9 @@ function finishRun(sessionId) {
   }
   // What this window drew for the turn, for a rebuild to keep instead of the
   // server's flat copy of it. The whole turn is kept, not just its answer:
-  // every tool group stays where it ran, with the text between them.
-  if (run) {
+  // every tool group stays where it ran, with the text between them. A start
+  // the server refused is no turn, and the one before it keeps its place.
+  if (run && run.runId) {
     const items = transcriptOf(sessionId).slice(run.turnStart || 0);
     if (items.length) {
       ownTurns.set(sessionId, {

@@ -65,8 +65,9 @@ function resetAccountView() {
   S.sessions = [];
   S.credits = null;
   S.current = null;
-  // The 5-hour limit belonged to the old account.
+  // The 5-hour limit belonged to the old account, and so did what waits for it.
   forgetPoolCap();
+  forgetLimitWaits();
   // So did its provider keys, its MCP sign-ins and its sandboxes.
   byokKeys = null;
   signIns.clear();

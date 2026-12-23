@@ -49,6 +49,7 @@ const worktrees = require('../core/worktrees');
 // --shot-cwd=<dir>, --shot-prompt=<text>, --shot-permission=auto, --shot-expand,
 // --shot-model=<model id> (not saved), --shot-menu=effort|folder|attach|shot|agents|quota|changes|github, --shot-scroll=top,
 // --shot-menu=poolcap (the 5-hour limit strip, not stored; --shot-pool-cap=top hides Upgrade),
+// --shot-menu=limitstop|limitstop-wait (a message stopped at that limit, sample data),
 // --shot-menu=trialcap|trialcap-confirm (the free trial's stop screen and its price step, sample data),
 // --shot-menu=shortcuts|find|mention|search (the shortcut list, find, @ mentions, session search),
 // --shot-menu=terminal|terminal-right (the terminal panel, at the bottom or on the right),
@@ -738,7 +739,9 @@ function shownPath(saved, abs) {
 }
 
 function rememberUndo(sessionId, run) {
-  if (!run.ended) return; // Keep an interrupted run's journal for reattachment.
+  // Keep an interrupted run's journal for reattachment. A start the server
+  // refused has no run: its journal would only block the next message.
+  if (!run.ended && !run.refused) return;
   const files = run.restorePoints();
   recoveryStore.finish(sessionId, run.runId, files, MAX_UNDO_RUNS);
   undoable.clear();
@@ -2224,7 +2227,7 @@ function registerIpc() {
     return true;
   });
 
-  handle('run:start', async ({ sessionId, message, model, executor, files }) => {
+  handle('run:start', async ({ sessionId, message, model, executor, files, limitFallback }) => {
     if (runs.has(sessionId)) throw new Error('This session already has a run going.');
     if (recoveryStore.active(sessionId)) throw new Error('Recover the previous run in this session before starting another.');
     // The user just wrote: approvals in this run wait the full time again.
@@ -2248,6 +2251,8 @@ function registerIpc() {
     if (runs.has(sessionId)) throw new Error('This session already has a run going.');
     const body = { message, model: model || 'auto' };
     if (Array.isArray(files) && files.length) body.files = files.filter((x) => typeof x === 'string');
+    // What this run may use past the 5-hour limit, chosen for it alone.
+    if (Array.isArray(limitFallback)) body.limit_fallback = limitFallback.filter((x) => typeof x === 'string');
     const servers = remoteServersForRun();
     if (Object.keys(servers).length) body.mcp_servers = servers;
     if (declared.length) body.client_tools = declared;

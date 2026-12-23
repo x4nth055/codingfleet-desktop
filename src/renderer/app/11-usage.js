@@ -53,8 +53,8 @@ function renderUsagePane() {
     const fill = el('span');
     fill.style.width = `${view.percent}%`;
     bar.append(fill);
-    row.append(head, bar, el('div', 'usage-quiet-note', 'Only for standard (unlimited) models. Past it, they use premium credits until it clears.'));
-    pane.append(row);
+    row.append(head, bar, el('div', 'usage-quiet-note', 'Only for standard (unlimited) models.'));
+    pane.append(row, limitLadder(pane));
   }
 
   const actions = el('div', 'usage-actions');

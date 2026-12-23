@@ -431,6 +431,25 @@ async function boot() {
       $('transcript').scrollTop = $('transcript').scrollHeight;
     }, 1200);
   }
+  if (['limitstop', 'limitstop-wait'].includes(S.init.shotMenu) && !S.current && S.sessions.length) await selectSession(S.sessions[0].id);
+  if (['limitstop', 'limitstop-wait'].includes(S.init.shotMenu) && S.current) {
+    // Sample data, and no run: the refusal of a run past the 5-hour limit.
+    setTimeout(() => {
+      const item = {
+        type: 'limit-stop', sessionId: S.current, sent: { message: '', files: [] },
+        text: "You reached your Unlimited plan's 5-hour limit on unlimited models, so this message is on hold, as you chose "
+          + 'in Settings. Nothing was spent. Unlimited models are back in about 2.5 hours.',
+        ...CF_LIMIT.stopView({
+          resets_at: new Date(Date.now() + 150 * 60000).toISOString(),
+          options: [{ use: 'quota', left: 412, model: 'Claude Sonnet 5.6' }, { use: 'credits', left: 1240, model: 'Claude Sonnet 5.6' },
+            { use: 'free', model: 'a free model' }],
+        }),
+      };
+      addItem(S.current, item);
+      if (S.init.shotMenu === 'limitstop-wait') waitForLimit(item);
+      $('transcript').scrollTop = $('transcript').scrollHeight;
+    }, 1200);
+  }
   if (S.init.shotMenu === 'copy') {
     setTimeout(() => { const button = document.querySelector('.code-copy'); if (button) button.click(); }, 2500);
   }

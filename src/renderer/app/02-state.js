@@ -273,7 +273,7 @@ async function reloadTranscript(id) {
     // A run followed from another client is drawn under the transcript: the
     // history replaces it when it ends, not under it while it works.
     if (S.watching.has(id)) return;
-    S.transcripts.set(id, rebuiltTranscript(id, data));
+    S.transcripts.set(id, [...rebuiltTranscript(id, data), ...stoppedTail(id)]);
     // The whole history is here now: opening the session later must not load
     // it a second time behind this one.
     S.loaded.add(id);

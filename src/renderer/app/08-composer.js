@@ -1154,19 +1154,21 @@ async function sendMessage() {
     prompt.value = '';
     forgetDraft(typedIn);
     autosize();
+    dropLimitStops(id);
     transcriptOf(id).push({ type: 'user', text, at: nowIso(), files: sentFiles });
     clearAttachments();
     dropWatch(id);
-    S.running.set(id, { runId: null, started: Date.now(), turnStart: transcriptOf(id).length });
-    started = true;
     const session = S.sessions.find((s) => s.id === id);
+    const sent = {
+      message: withReferences(text, sentFiles), model: S.model,
+      executor: session ? session.executor : 'client', files: uploadedIds(sentFiles),
+    };
+    S.running.set(id, { runId: null, started: Date.now(), turnStart: transcriptOf(id).length, sent });
+    started = true;
     if (session) session.last_used_at = nowIso();
     renderSidebar();
     renderMain();
-    await call(cf.startRun, {
-      sessionId: id, message: withReferences(text, sentFiles), model: S.model,
-      executor: session ? session.executor : 'client', files: uploadedIds(sentFiles),
-    });
+    await call(cf.startRun, { sessionId: id, ...sent });
     S.init.state.sessions[id] = { ...local(id), model: S.model };
     loadCredits(); // the run now holds one of the account's run slots
   } catch (err) {

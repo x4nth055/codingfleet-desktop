@@ -8,7 +8,8 @@
 // Any other session the window has read is packed (lib/transcript-pack.js):
 // its transcript, sub-agents and own last turn, compressed, and no longer in
 // S.transcripts. Opening it again unpacks it, from memory, with no request to
-// the server; so does an event of a run in it. A session with a run going, one
+// the server; so does an event of a run in it. A session with a run going or a
+// message that waits for the 5-hour limit (08-limit-stop.js), one
 // loading, or one that could not be loaded is never packed.
 const LIVE_SESSIONS = 5;
 const TRIM_DELAY_MS = 1500;
@@ -44,7 +45,7 @@ const keptLive = (id) => id === S.current || opened.slice(0, LIVE_SESSIONS).incl
 
 function packable(id) {
   return !keptLive(id) && S.transcripts.has(id) && S.loaded.has(id) && !S.loading.has(id)
-    && !S.running.has(id) && !S.remoteBusy.has(id) && !loadFailures.has(id)
+    && !S.running.has(id) && !limitWaits.has(id) && !S.remoteBusy.has(id) && !loadFailures.has(id)
     && !packing.has(id) && !unpacking.has(id) && !heldEvents.has(id);
 }
 

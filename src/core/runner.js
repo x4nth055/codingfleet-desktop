@@ -55,6 +55,8 @@ class Run {
     this.adopt = adopt || null;
     this.runId = recovery?.runId || null;
     this.ended = null;
+    // The server refused the start itself: no run exists, so nothing is left to recover.
+    this.refused = false;
     this.handled = new Set();
     this.pending = new Set();
     this.changes = new Map(Object.entries(recovery?.changes || {})); // absolute path -> { before, after }
@@ -94,6 +96,7 @@ class Run {
             for (const field of refused) delete body[field];
             continue;
           }
+          if (!this.runId && !attempts && err.status && !err.transient && err.code !== 'run_in_progress') this.refused = true;
           // Never repeat a start POST: it could create a second paid turn.
           if (this.controller.signal.aborted || !err.transient) throw err;
           if (!this.runId) {
@@ -126,6 +129,8 @@ class Run {
           link: (err.details && err.details.link) || null,
           // A free trial at its dollar limit: what the stop screen shows.
           ...(err.details && err.details.trial_cap ? { trial_cap: err.details.trial_cap } : {}),
+          // Stopped at the 5-hour limit: when it clears, and what this run can use.
+          ...(err.details && err.details.limit_stop ? { limit_stop: err.details.limit_stop } : {}),
         });
       }
     }

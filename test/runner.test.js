@@ -462,3 +462,22 @@ test('a binary file the run wrote is handed to undo, which then says it cannot p
   run.changes.set('/work/same.txt', { before: { exists: true, text: 'a' }, after: { exists: true, text: 'a' } });
   assert.deepEqual(run.restorePoints().map((entry) => entry.path), ['/work/logo.png']);
 });
+
+test('a start the server refuses leaves no run to recover; one that may have started does', async () => {
+  const stop = { resets_at: '2026-12-23T22:00:00Z', options: [{ use: 'free' }] };
+  for (const [error, refused] of [
+    [new api.ApiError(403, { error: { code: 'pool_cap', message: 'On hold.', limit_stop: stop } }), true],
+    [new api.ApiError(409, { error: { code: 'run_in_progress', message: 'Busy.' } }), false],
+  ]) {
+    const stub = stubbedApi(null);
+    const seen = [];
+    try {
+      api.startRun = async () => { throw error; };
+      const run = new Run({ sessionId: 'S', approve: () => 'allow', onEvent: (event, data) => seen.push([event, data]) });
+      await run.start({ message: 'hello' });
+      assert.equal(run.refused, refused);
+      assert.equal(seen[0][0], 'client.error');
+      assert.deepEqual(seen[0][1].limit_stop, refused ? stop : undefined);
+    } finally { stub.restore(); }
+  }
+});
