@@ -5,6 +5,9 @@ const { contextBridge } = require('electron');
 // the test plays the events of a run itself.
 const calls = { startRun: [], updateSettings: [] };
 let refusal = null;
+let history = [];
+let offline = false;
+let order = ['quota', 'credits', 'free'];
 const ok = (data = null) => Promise.resolve({ ok: true, data });
 const record = (name) => (arg) => {
   calls[name].push(JSON.parse(JSON.stringify(arg)));
@@ -19,7 +22,9 @@ contextBridge.exposeInMainWorld('cf', {
   }),
   onRunEvent: () => {}, onOpenSession: () => {}, onGitChanged: () => {},
   setState: () => ok(),
-  messages: () => ok({ compactions: [], messages: [] }),
+  messages: () => (offline ? Promise.resolve({ ok: false, error: { message: 'No connection.', status: 0 } })
+    : ok({ compactions: [], messages: history })),
+  watchRun: () => ok(true), unwatchRun: () => ok(),
   session: (id) => ok({ id, busy: false }),
   sessions: () => ok([]),
   models: () => ok([]),
@@ -30,9 +35,12 @@ contextBridge.exposeInMainWorld('cf', {
       back_under_limit_at: new Date(Date.now() + 9e6).toISOString(), clears_at: null },
   }),
   getSettings: () => ok({ privacy: { private_sessions: false },
-    preferences: { default_model: null, limit_fallback: ['quota', 'credits', 'free'] } }),
+    preferences: { default_model: null, limit_fallback: order } }),
   startRun: record('startRun'),
   updateSettings: record('updateSettings'),
   calls: (name) => calls[name],
   refuse: (message) => { refusal = message; },
+  setHistory: (messages) => { history = messages; },
+  setOffline: (value) => { offline = value; },
+  setOrder: (value) => { order = value; },
 });

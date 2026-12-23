@@ -23,6 +23,7 @@ function onRunEvent(payload) {
       if (!run) {
         // This app's own run after all: no longer followed as another client's.
         dropWatch(sessionId);
+        takeLostStop(sessionId);
         const transcript = transcriptOf(sessionId);
         const startedAt = Date.parse(data.started_at);
         const promptAt = transcript.findLastIndex((item) => item.type === 'user' && !item.steer && item.checkpointId

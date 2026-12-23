@@ -1084,10 +1084,19 @@ async function sendMessage() {
   }
 
   // A costly run says so before it starts, and offers cheaper models.
-  if (!(await clearedToSpend(S.current, text))) return;
-
+  // Already sending: a message that waits for the 5-hour limit must not start under the question.
   S.sending = true;
   updateSendButton();
+  let cleared = false;
+  try {
+    cleared = await clearedToSpend(S.current, text);
+  } finally {
+    if (!cleared) {
+      S.sending = false;
+      updateSendButton();
+    }
+  }
+  if (!cleared) return;
   let id = S.current;
   let started = false;
   let created = false; // a session was made for this send

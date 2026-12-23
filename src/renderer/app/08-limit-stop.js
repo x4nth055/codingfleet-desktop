@@ -20,7 +20,11 @@ function limitStopItem(sessionId, data) {
     if (!run.stopped) return null;
     // One that waits by itself goes on waiting while the problem can pass.
     const again = Boolean(run.waited) && CF_LIMIT.passes(data.status);
-    return { ...run.stopped, node: null, waited: again, ...(again ? CF_LIMIT.waitMore() : {}) };
+    const lost = !data.status || data.status >= 500;
+    return {
+      ...run.stopped, node: null, waited: again, ...(again ? CF_LIMIT.waitMore() : {}),
+      ...(lost && run.stopped.lostKnown == null ? { lostKnown: timesShown(sessionId, run.stopped.prompt) } : {}),
+    };
   }
   return {
     type: 'limit-stop', sessionId, text: data.message, sent: run.sent,
@@ -29,11 +33,41 @@ function limitStopItem(sessionId, data) {
   };
 }
 
+// A try whose answer was lost may have got to the server. `lostKnown` is how
+// many times the session had that same message before it: once the server has
+// more, the message is there, and sending it again would be a second, paid run.
+function timesShown(sessionId, prompt) {
+  return transcriptOf(sessionId).filter((other) => other !== prompt && other.type === 'user' && !other.steer
+    && prompt && other.text === prompt.text).length;
+}
+function gotThere(item, data) {
+  if (item.lostKnown == null) return false;
+  const same = (data.messages || []).filter((message) => message.role === 'user' && message.text === item.sent.message);
+  return same.length > item.lostKnown;
+}
+
+const stoppedIn = (sessionId) => (S.transcripts.get(sessionId) || []).find((item) => item.type === 'limit-stop' && !item.over);
+
 // The stopped message of a session and its card, for a transcript read again
-// from the server, which knows nothing of it.
-function stoppedTail(sessionId) {
-  const item = (S.transcripts.get(sessionId) || []).find((other) => other.type === 'limit-stop' && !other.over);
-  return item ? [item.prompt, item].filter(Boolean) : [];
+// from the server (`data`), which knows nothing of it, unless it got there.
+function stoppedTail(sessionId, data) {
+  const item = stoppedIn(sessionId);
+  if (!item) return [];
+  if (gotThere(item, data)) {
+    stopWaiting(sessionId);
+    return [];
+  }
+  return [item.prompt, item].filter(Boolean);
+}
+
+// This app picks up a run whose start was lost: it is the stopped message's.
+function takeLostStop(sessionId) {
+  const item = stoppedIn(sessionId);
+  if (!item || item.lostKnown == null) return;
+  stopWaiting(sessionId);
+  const items = transcriptOf(sessionId);
+  items.splice(items.indexOf(item), 1);
+  if (item.node) item.node.remove();
 }
 
 function addLimitStop(item) {
@@ -68,7 +102,9 @@ function forgetLimitWaits() {
 // By the clock, not a countdown: a computer that slept did not run its timers.
 function sendWaiting() {
   for (const item of [...limitWaits.values()]) {
-    const busy = S.running.has(item.sessionId) || S.remoteBusy.has(item.sessionId);
+    // Whether another client works there is only kept up to date for the
+    // session on screen: for the others the server says so (409).
+    const busy = S.running.has(item.sessionId) || (item.sessionId === S.current && S.remoteBusy.has(item.sessionId));
     if (Date.now() >= item.sendAt && !busy) sendStopped(item, null);
   }
 }
@@ -77,8 +113,21 @@ function sendWaiting() {
 // the account's own order once the limit has cleared.
 async function sendStopped(item, use) {
   const { sessionId, sent } = item;
-  if (S.running.has(sessionId) || item.over) return;
+  // S.sending: a new message is on its way, and takes this one's place.
+  if (S.sending || S.running.has(sessionId) || item.over || item.checking) return;
   const waited = !use;
+  if (item.lostKnown != null) {
+    item.checking = true;
+    const read = await reloadTranscript(sessionId).catch(() => null);
+    item.checking = false;
+    if (stoppedIn(sessionId) !== item || S.sending || S.running.has(sessionId)) return; // it got there, or is replaced
+    if (waited && limitWaits.get(sessionId) !== item) return; // cancelled meanwhile
+    if (!read) {
+      // One that waits is looked at again in a few seconds.
+      if (!waited && sessionId === S.current) showBanner('No connection. The message was not sent.');
+      return;
+    }
+  }
   stopWaiting(sessionId);
   const items = transcriptOf(sessionId);
   const at = items.indexOf(item);
@@ -215,8 +264,23 @@ function limitLadder(pane) {
     reset.addEventListener('click', () => save([...CF_LIMIT.DEFAULT_ORDER]));
     summary.append(' ', reset);
   }
-  box.append(list, summary);
+  box.append(list, summary, el('div', 'pane-status'));
   return box;
+}
+
+// The order can be changed on the web and on a phone too, and a new plan can
+// bring the setting: read again each time the tab is opened.
+async function refreshLimitOrder() {
+  const { account } = S;
+  const turn = limitSaves;
+  if (!account || limitSaved) return;
+  let fresh;
+  try { fresh = await call(cf.getSettings); } catch { return; }
+  if (S.account !== account || turn !== limitSaves) return;
+  const now = fresh.preferences.limit_fallback;
+  if (JSON.stringify(now) === JSON.stringify(account.preferences.limit_fallback)) return;
+  account.preferences.limit_fallback = now;
+  if (settingsTab === 'usage') renderUsagePane();
 }
 
 let limitSaves = 0;
@@ -232,6 +296,7 @@ async function saveLimitOrder(pane, was, order, focus) {
   };
   const turn = ++limitSaves;
   if (!limitSaved) limitSaved = was;
+  pane.statusNote = null;
   show(order);
   // The rows are new elements: the keyboard stays on the one it used.
   let again = focus && pane.querySelector(focus);

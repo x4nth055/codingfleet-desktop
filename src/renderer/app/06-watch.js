@@ -95,13 +95,23 @@ async function beginWatch(sessionId, watch) {
   // The other client's message first: this window did not send it, so it is
   // read from the server. Failing that, the run is drawn under what is shown.
   let items = null;
+  let stopped = [];
   try {
     const data = await call(cf.messages, sessionId);
-    if (mine() && !S.running.has(sessionId)) items = rebuiltTranscript(sessionId, data);
+    if (mine() && !S.running.has(sessionId)) {
+      items = rebuiltTranscript(sessionId, data);
+      stopped = stoppedTail(sessionId, data);
+    }
   } catch { /* the transcript stays as it is */ }
   if (!mine()) return;
   if (items) S.transcripts.set(sessionId, items);
   const dropped = dropUnfinished(transcriptOf(sessionId));
+  // This window's message stopped at the 5-hour limit (08-limit-stop.js) goes
+  // above the other client's, whose answer is drawn at the end.
+  if (stopped.length) {
+    const asked = items.findLastIndex((item) => item.type === 'user' && !item.steer);
+    items.splice(asked < 0 ? items.length : asked, 0, ...stopped);
+  }
   watch.turnStart = transcriptOf(sessionId).length;
   // A message sent into the saved part goes back in where the run gets to it.
   CF_STEER.holdSteers(watch, dropped);

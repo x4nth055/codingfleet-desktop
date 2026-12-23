@@ -55,6 +55,7 @@ function renderUsagePane() {
     bar.append(fill);
     row.append(head, bar, el('div', 'usage-quiet-note', 'Only for standard (unlimited) models.'));
     pane.append(row, limitLadder(pane));
+    applyStatus(pane);
   }
 
   const actions = el('div', 'usage-actions');

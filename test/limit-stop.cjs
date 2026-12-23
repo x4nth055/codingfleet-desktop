@@ -97,9 +97,11 @@ app.whenReady().then(async () => {
     same('it does not go out under a turn from elsewhere', await js(`S.running.has('s1')`), false);
     await js(`S.remoteBusy.delete('s1'); reloadTranscript('s1').then(() => wait(50))`);
     same('the transcript read again keeps the message and its card', await js(`[document.querySelectorAll('.msg.user').length, document.querySelectorAll('.limit-stop').length, limitWaits.size]`), [1, 1, 1]);
-    await js(`${again} fail(403, 'This model is not on your plan.', 'model_not_allowed'); wait(50)`);
+    await js(`${again} wait(80)`); // after a lost answer it asks the server first
+    await js(`fail(403, 'This model is not on your plan.', 'model_not_allowed'); wait(50)`);
     same('refused for good: the reason, and the card without a wait', await js(`[limitWaits.size, document.querySelectorAll('.error-card').length, document.querySelectorAll('.limit-stop').length]`), [0, 1, 1]);
-    await js(`buttons()[0].click(); refuse(9e6); reloadTranscript('s1').then(() => wait(50))`);
+    await js('buttons()[0].click(); wait(80)');
+    await js(`refuse(9e6); reloadTranscript('s1').then(() => wait(50))`);
     same('stopped once more, it is still that message', await js(`[...document.querySelectorAll('.msg.user')].map((node) => /Clean the test data/.test(node.textContent))`), [true]);
 
     // ── A send that fails puts the card back; a new message ends it ──
@@ -108,6 +110,38 @@ app.whenReady().then(async () => {
     await js(`cf.refuse(null); dropLimitStops('s1')`);
     same('a new message ends the stopped one', await js(`[buttons().length, limitWaits.size, document.querySelector('.limit-stop-note').textContent]`),
       [0, 0, 'This message was not sent.']);
+
+    // ── A run of another client, followed while a message waits ──
+    const past = (...texts) => JSON.stringify(texts.flatMap((text) => [{ role: 'user', text }, { role: 'assistant', text: `Re: ${text}` }]));
+    await js(`S.transcripts.set('s1', []); renderTranscript(); begin(); refuse(9e6); buttons()[3].click();
+      cf.setHistory([...${past('Before')}, { role: 'user', text: 'From the phone' }]); startWatch('s1', 'r9'); wait(150)`);
+    same('the waiting message stays, above the other one', await js(`[transcriptOf('s1').filter((i) => ['user', 'limit-stop'].includes(i.type)).map((i) => (i.type === 'user' ? i.text : 'card')), watchOf('s1').turnStart === transcriptOf('s1').length, limitWaits.size]`),
+      [['Before', 'Clean the test data', 'card', 'From the phone'], true, 1]);
+    await js(`dropWatch('s1'); S.watching.clear(); reloadTranscript('s1').then(() => wait(50))`);
+
+    // ── Nothing goes out under a new message, or waits for a session not on screen ──
+    const due = `limitWaits.get('s1').sendAt = Date.now() - 1;`;
+    const starts = `cf.calls('startRun').length`;
+    const before = await js(starts);
+    await js(`S.sending = true; ${due} sendWaiting(); buttons()[0].click(); wait(50)`);
+    same('not while a new message is on its way', await js(starts), before);
+    await js(`S.sending = false; S.remoteBusy.add('s1'); window.cur = S.current; S.current = null; ${due} sendWaiting(); S.current = cur; wait(50)`);
+    same('a session not on screen: the server decides', await js(starts), before + 1);
+
+    // ── The answer to a send was lost ──
+    await js(`S.remoteBusy.delete('s1'); cf.setHistory(${past('Before')}); fail(null, 'No connection.'); wait(50)`);
+    await js(`cf.setOffline(true); ${due} sendWaiting(); wait(50)`);
+    same('offline: it is not sent blind, and still waits', await js(`[${starts}, limitWaits.size]`), [before + 1, 1]);
+    await js(`cf.setOffline(false); ${due} window.held = limitWaits.get('s1'); sendWaiting(); stopWaiting('s1'); wait(100)`);
+    same('cancelled while it asks: it does not go out', await js(`[${starts}, document.querySelectorAll('.limit-stop').length]`), [before + 1, 1]);
+    await js(`waitForLimit(held); ${due} sendWaiting(); wait(100)`);
+    same('the server does not have it: it goes out', await js(`[${starts}, limitWaits.size]`), [before + 2, 0]);
+    await js(`fail(null, 'No connection.'); cf.setHistory(${past('Before', 'Clean the test data')}); ${due} sendWaiting(); wait(100)`);
+    same('the server has it: it is not sent again', await js(`[${starts}, limitWaits.size, document.querySelectorAll('.limit-stop').length, document.querySelectorAll('.msg.user').length]`), [before + 2, 0, 0, 2]);
+    await js(`cf.setHistory([]); S.transcripts.set('s1', []); renderTranscript(); begin(); refuse(9e6); buttons()[3].click(); ${due} sendWaiting(); fail(null, 'No connection.');
+      onRunEvent({ sessionId: 's1', event: 'client.recovering', data: { run_id: 'r5', started_at: new Date().toISOString() } }); wait(50)`);
+    same('its run is picked up again: no card, no wait', await js(`[limitWaits.size, transcriptOf('s1').map((i) => i.type), S.running.get('s1').runId]`), [0, ['user'], 'r5']);
+    await js(`onRunEvent({ sessionId: 's1', event: 'client.finished', data: {} }); wait(50)`);
 
     // ── Settings > Usage ──
     await js('openUsage(); wait(300)');
@@ -121,7 +155,11 @@ app.whenReady().then(async () => {
     await shot('ladder-changed');
     await js(`cf.refuse('Not saved.'); document.querySelector('[data-step="quota"] input').click(); wait(100)`);
     same('a refused change goes back', await js('steps()'), ['1 Free models', '2 Weekly credits', '– Permanent credits', '3 Stop and ask me']);
-    await js(`cf.refuse(null); wait(50)`);
+    same('and says why', await js(`document.querySelector('#usagePane .pane-status').textContent`), 'Not saved.');
+    await js(`cf.refuse(null); cf.setOrder(['credits']); showSettingsTab('usage'); wait(100)`);
+    same('a change made on the web is read when the tab opens', await js(`[steps()[0], document.querySelector('#usagePane .pane-status').textContent]`), ['1 Permanent credits', '']);
+    await js(`cf.setOrder(null); showSettingsTab('usage'); wait(100)`);
+    same('null: no setting', await js(`document.querySelectorAll('.limit-step').length`), 0);
     await js(`S.credits.standard_window = null; renderUsagePane(); true`);
     same('no setting on a plan without the limit', await js(`document.querySelectorAll('.limit-ladder, #usageWindow').length`), 0);
     same('no errors in the window', errors, []);

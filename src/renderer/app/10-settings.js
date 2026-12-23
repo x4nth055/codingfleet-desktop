@@ -271,7 +271,11 @@ function showSettingsTab(tab) {
   if (tab === 'codingAgents') renderCodingAgentsPane();
   if (tab === 'keys') renderKeysPane();
   if (tab === 'billing') renderBillingPane();
-  if (tab === 'usage') renderUsagePane();
+  if (tab === 'usage') {
+    $('usagePane').statusNote = null;
+    renderUsagePane();
+    refreshLimitOrder();
+  }
   if (tab === 'sandboxes') renderSandboxesPane(true);
 }
 
