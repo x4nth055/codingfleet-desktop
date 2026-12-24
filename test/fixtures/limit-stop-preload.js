@@ -5,8 +5,11 @@ const { contextBridge } = require('electron');
 // the test plays the events of a run itself.
 const calls = { startRun: [], updateSettings: [] };
 let refusal = null;
-let history = [];
+// What a restart (a reload of the window) starts with: signed in, with a session.
+const restart = JSON.parse(sessionStorage.getItem('restart') || 'null') || {};
+let history = restart.history || [];
 let offline = false;
+let gone = Boolean(restart.gone);
 let order = ['quota', 'credits', 'free'];
 const ok = (data = null) => Promise.resolve({ ok: true, data });
 const record = (name) => (arg) => {
@@ -17,16 +20,18 @@ const record = (name) => (arg) => {
 contextBridge.exposeInMainWorld('cf', {
   init: () => ok({
     platform: 'win32', version: 'test',
-    settings: { hasKey: false, apiBase: 'https://codingfleet.com/v1' },
-    state: { sessions: {}, permissionMode: 'auto' },
+    staged: Boolean(restart.staged),
+    settings: { hasKey: Boolean(restart.sessions), apiBase: 'https://codingfleet.com/v1' },
+    state: { sessions: { s1: { cwd: 'C:\\work' } }, permissionMode: 'auto', autoUpdate: true },
   }),
   onRunEvent: () => {}, onOpenSession: () => {}, onGitChanged: () => {},
   setState: () => ok(),
-  messages: () => (offline ? Promise.resolve({ ok: false, error: { message: 'No connection.', status: 0 } })
+  messages: () => (gone ? Promise.resolve({ ok: false, error: { message: 'No such session.', status: 404 } }) : offline ? Promise.resolve({ ok: false, error: { message: 'No connection.', status: 0 } })
     : ok({ compactions: [], messages: history })),
   watchRun: () => ok(true), unwatchRun: () => ok(),
   session: (id) => ok({ id, busy: false }),
-  sessions: () => ok([]),
+  sessions: () => ok({ sessions: restart.sessions || [] }),
+  recoverRuns: () => ok([]),
   models: () => ok([]),
   gitStatus: async () => ({ ok: false, error: { message: 'Not a git repository.' } }),
   credits: () => ok({

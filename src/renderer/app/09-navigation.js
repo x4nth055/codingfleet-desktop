@@ -312,7 +312,7 @@ async function selectSession(id) {
 }
 
 // A session whose history could not be read, and when it is tried again.
-const loadFailures = new Map(); // session id -> { message, attempts, next }
+const loadFailures = new Map(); // session id -> { message, status, attempts, next }
 
 async function loadSessionHistory(id) {
   S.loading.add(id);
@@ -334,7 +334,9 @@ async function loadSessionHistory(id) {
   let failed = null;
   try {
     const data = await call(cf.messages, id);
-    S.transcripts.set(id, [...rebuiltTranscript(id, data), ...pending]);
+    // A message stopped at the 5-hour limit, kept from before a restart (08-limit-stop.js).
+    const stopped = pending.includes(stoppedIn(id)) ? [] : stoppedTail(id, data);
+    S.transcripts.set(id, [...rebuiltTranscript(id, data), ...stopped, ...pending]);
     const known = S.sessions.find((x) => x.id === id);
     S.seenAnswer.set(id, (known && known.last_message_at) || null);
     S.loaded.add(id);
@@ -351,7 +353,7 @@ async function loadSessionHistory(id) {
     // time. Anything else (a deleted session, a refused key) is final.
     const retry = failed.transient || failed.status === 0 || failed.status == null;
     const wait = Math.min(30, 5 * 2 ** (attempts - 1));
-    loadFailures.set(id, { message: failed.message, attempts, next: retry ? Date.now() + wait * 1000 : null });
+    loadFailures.set(id, { message: failed.message, status: failed.status, attempts, next: retry ? Date.now() + wait * 1000 : null });
     S.transcripts.set(id, [{ type: 'load-error', sessionId: id }, ...pending]);
     if (!retry) S.loaded.add(id);
   }

@@ -318,6 +318,8 @@ async function boot() {
     return;
   }
   await loadAll();
+  // A staged development start (--shot…) sends nothing by itself.
+  if (!S.init.staged) resumeLimitWaits();
   // What to open: a session asked for, a folder named on the command line,
   // or else the session that was open when the app last closed.
   const restore = S.init.restoreSession;

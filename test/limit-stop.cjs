@@ -143,6 +143,72 @@ app.whenReady().then(async () => {
     same('its run is picked up again: no card, no wait', await js(`[limitWaits.size, transcriptOf('s1').map((i) => i.type), S.running.get('s1').runId]`), [0, ['user'], 'r5']);
     await js(`onRunEvent({ sessionId: 's1', event: 'client.finished', data: {} }); wait(50)`);
 
+    // ── A session packed in memory and opened again: still the same message ──
+    await js(`cf.setHistory([]); S.transcripts.set('s1', []); renderTranscript(); begin(); refuse(9e6);
+      S.current = null; opened.length = 0; packSession('s1').then(() => { window.wasPacked = isPacked('s1'); return selectSession('s1'); }).then(() => wait(100))`);
+    same('packed, then back with its card', await js(`[wasPacked, document.querySelectorAll('.limit-stop').length, stoppedIn('s1') === transcriptOf('s1')[1], stoppedIn('s1').prompt === transcriptOf('s1')[0]]`), [true, 1, true, true]);
+    const packedFrom = await js(starts);
+    await js(`buttons()[3].click(); ${due} sendWaiting(); wait(50)`);
+    await js(`fail(null, 'No connection.'); cf.setHistory(${past('Clean the test data')}); ${due} sendWaiting(); wait(100)`);
+    same('its answer was lost, and the server has it: not sent twice', await js(`[${starts}, limitWaits.size, document.querySelectorAll('.limit-stop').length]`), [packedFrom + 1, 0, 0]);
+
+    // ── The app closed and opened again (the window loaded again, signed in) ──
+    const kept = `Object.keys(JSON.parse(localStorage.getItem('cf.limitStops') || '{}'))`;
+    const session = { id: 's1', title: 'Cleanup', executor: 'client', created_at: new Date().toISOString(), last_used_at: new Date().toISOString() };
+    const restart = async (options = {}) => {
+      await js(`sessionStorage.setItem('restart', ${JSON.stringify(JSON.stringify({ sessions: [session], ...options }))}); true`);
+      const loaded = new Promise((resolve) => win.webContents.once('did-finish-load', resolve));
+      win.webContents.reload();
+      await loaded;
+      await js('new Promise((resolve) => setTimeout(resolve, 400))');
+      await js(SETUP.replace(/S\.sessions\.push[^\n]*\n[^\n]*\n[^\n]*\n/, ''));
+    };
+    const fresh = `cf.setHistory([]); S.transcripts.set('s1', []); renderTranscript(); begin(); refuse(9e6);`;
+    const open = `selectSession('s1').then(() => wait(100))`;
+    const shown = `[...document.querySelectorAll('.msg.user')].map((node) => /Clean the test data/.test(node.textContent)).concat(document.querySelectorAll('.limit-stop').length)`;
+
+    await js(`${fresh} true`);
+    await restart();
+    await js(open);
+    same('a stopped message is there after a restart, and does not wait', await js(`[${shown}, limitWaits.size, ${starts}]`), [[true, 1], 0, 0]);
+    await js('buttons()[3].click(); wait(50)');
+    await restart({ history: [{ role: 'user', text: 'Before' }, { role: 'assistant', text: 'Re: Before' }] });
+    same('a waiting one still waits', await js(`[limitWaits.size, Boolean(limitTimer), ${starts}]`), [1, true, 0]);
+    await js(open);
+    same('under the history, and it says so', await js(`[${shown}, /goes out at/.test(document.querySelector('.limit-stop-note').textContent)]`), [[false, true, 1], true]);
+
+    await js(`${due} storeLimitStops()`);
+    await restart();
+    await js('sendWaiting(); wait(150)');
+    same('due while the app was closed: it goes out, in a session not opened', await js(`cf.calls('startRun')`),
+      [{ sessionId: 's1', message: 'Clean the test data', model: 'auto', executor: 'client', files: ['f1'] }]);
+    same('kept until its run starts', await js(kept), ['s1']);
+    const answered = [{ role: 'user', text: 'Clean the test data' }, { role: 'assistant', text: 'Done.' }];
+    await restart({ history: answered });
+    await js('sendWaiting(); wait(150)');
+    same('closed before the answer, and the server has it: not sent again', await js(`[${starts}, limitWaits.size, ${kept}]`), [0, 0, []]);
+
+    await js(`${open}.then(() => { ${fresh} buttons()[3].click(); ${due} sendWaiting(); })`);
+    await restart();
+    await js(`${due} sendWaiting(); wait(150)`);
+    same('closed before the answer, and the server does not have it: it goes out', await js(starts), 1);
+    await js(`onRunEvent({ sessionId: 's1', event: 'run.started', data: { run_id: 'r7' } }); true`);
+    same('its run started: nothing is kept', await js(kept), []);
+    await js(`onRunEvent({ sessionId: 's1', event: 'client.finished', data: {} }); true`);
+
+    await js(`${open}.then(() => { ${fresh} buttons()[3].click(); ${due} storeLimitStops(); })`);
+    await restart({ staged: true });
+    await js('sendWaiting(); wait(100)');
+    same('a staged development start sends nothing, and keeps it', await js(`[${starts}, limitWaits.size, ${kept}]`), [0, 0, ['s1']]);
+    await restart({ gone: true });
+    await js('sendWaiting(); wait(150)');
+    same('its session was deleted: forgotten', await js(`[${starts}, limitWaits.size, ${kept}]`), [0, 0, []]);
+    await restart();
+    await js(`${open}.then(() => { ${fresh} buttons()[3].click(); resetAccountView(); })`);
+    same('another account: nothing is kept', await js(`[limitWaits.size, ${kept}]`), [0, []]);
+    await restart();
+    await js(`${open}.then(() => loadCredits())`);
+
     // ── Settings > Usage ──
     await js('openUsage(); wait(300)');
     same('the default order', await js('steps()'), ['1 Weekly credits', '2 Permanent credits', '3 Free models', '4 Stop and ask me']);

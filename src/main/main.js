@@ -1425,6 +1425,7 @@ function registerIpc() {
     // The session that was open when the app closed, unless a development
     // flag sets up a scene of its own.
     restoreSession: STAGED ? null : (state.lastSession || null),
+    staged: STAGED,
     openFolder: startFolder,
     shotMenu: flag('shot-menu'),
     shotPoolCap: flag('shot-pool-cap'),

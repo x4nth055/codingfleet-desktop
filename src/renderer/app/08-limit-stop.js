@@ -10,6 +10,73 @@
 const limitWaits = new Map(); // session id -> its stopped message that waits for the limit
 let limitTimer = 0;
 
+// The server knows nothing of a stopped message, so it is kept on this computer
+// until it is sent or replaced: across restarts, like a draft.
+const LIMIT_STOPS_KEY = 'cf.limitStops';
+const limitStops = new Map(); // session id -> its stopped message
+const limitSending = new Map(); // session id -> the one on its way: no run has started for it yet
+const limitRestored = new Set(); // the sessions whose message waited when the app closed
+
+function storeLimitStops() {
+  const kept = [...limitSending, ...limitStops].map(([id, item]) => {
+    const { node, checking, ...rest } = item;
+    // An image's preview is large, and is read again by its id.
+    const files = ((item.prompt && item.prompt.files) || []).map(({ key, name, size, kind, status, fileId, location, path, ref, inside }) => (
+      { key, name, size, kind, status, fileId, location, path, ref, inside }));
+    const prompt = item.prompt && { type: 'user', text: item.prompt.text, at: item.prompt.at, from: item.prompt.from, files };
+    const waiting = limitStops.has(id) ? limitWaits.get(id) === item || limitRestored.has(id) : Boolean(item.waited);
+    return [id, { ...rest, prompt, waiting }];
+  });
+  try {
+    if (kept.length) localStorage.setItem(LIMIT_STOPS_KEY, JSON.stringify(Object.fromEntries(kept)));
+    else localStorage.removeItem(LIMIT_STOPS_KEY);
+  } catch { /* kept for this run only */ }
+}
+
+(function readLimitStops() {
+  let kept = null;
+  try { kept = JSON.parse(localStorage.getItem(LIMIT_STOPS_KEY)); } catch { /* none */ }
+  for (const [id, stored] of Object.entries(kept || {})) {
+    if (!stored || !stored.sent || !stored.prompt || !Array.isArray(stored.choices)) continue;
+    const { waiting, ...item } = stored;
+    limitStops.set(id, item);
+    if (waiting && item.sendAt) limitRestored.add(id);
+  }
+}());
+
+// At the start, once the account is known: what waited goes on waiting, and
+// what came due while the app was closed goes out.
+function resumeLimitWaits() {
+  const ids = [...limitRestored];
+  limitRestored.clear();
+  for (const id of ids) if (limitStops.has(id)) waitForLimit(limitStops.get(id));
+}
+
+// The message was sent, replaced, or deleted with its session.
+function forgetLimitStop(sessionId) {
+  limitStops.delete(sessionId);
+  limitSending.delete(sessionId);
+  limitRestored.delete(sessionId);
+  stopWaiting(sessionId);
+  storeLimitStops();
+}
+
+// The server answered the message that was on its way.
+function settleLimitStop(sessionId) {
+  if (limitSending.delete(sessionId)) storeLimitStops();
+}
+
+// A session packed in memory comes back as new objects (12-session-memory.js):
+// its stopped message is the one kept here, not a copy of it.
+function relinkLimitStop(sessionId, items) {
+  const item = limitStops.get(sessionId);
+  const at = items.findLastIndex((other) => other.type === 'limit-stop' && !other.over);
+  if (!item || at < 0) return;
+  items[at] = item;
+  const asked = items.findLastIndex((other, i) => i < at && other.type === 'user' && !other.steer);
+  if (asked >= 0 && item.prompt && items[asked].text === item.prompt.text) items[asked] = item.prompt;
+}
+
 // The refusal of a run -> the card. Null for a run this window did not send:
 // its message is not here to send again. A stopped message that is sent again
 // and does not get to start, for another reason, gets its card back.
@@ -46,7 +113,7 @@ function gotThere(item, data) {
   return same.length > item.lostKnown;
 }
 
-const stoppedIn = (sessionId) => (S.transcripts.get(sessionId) || []).find((item) => item.type === 'limit-stop' && !item.over);
+const stoppedIn = (sessionId) => limitStops.get(sessionId);
 
 // The stopped message of a session and its card, for a transcript read again
 // from the server (`data`), which knows nothing of it, unless it got there.
@@ -54,7 +121,7 @@ function stoppedTail(sessionId, data) {
   const item = stoppedIn(sessionId);
   if (!item) return [];
   if (gotThere(item, data)) {
-    stopWaiting(sessionId);
+    forgetLimitStop(sessionId);
     return [];
   }
   return [item.prompt, item].filter(Boolean);
@@ -64,21 +131,26 @@ function stoppedTail(sessionId, data) {
 function takeLostStop(sessionId) {
   const item = stoppedIn(sessionId);
   if (!item || item.lostKnown == null) return;
-  stopWaiting(sessionId);
+  forgetLimitStop(sessionId);
   const items = transcriptOf(sessionId);
-  items.splice(items.indexOf(item), 1);
+  const at = items.indexOf(item);
+  if (at >= 0) items.splice(at, 1);
   if (item.node) item.node.remove();
 }
 
 function addLimitStop(item) {
+  limitSending.delete(item.sessionId);
+  limitStops.set(item.sessionId, item);
   addItem(item.sessionId, item);
   // It already waited for the limit once: it goes on waiting.
   if (item.waited && item.sendAt) waitForLimit(item);
+  else storeLimitStops();
 }
 
 function waitForLimit(item) {
   limitWaits.set(item.sessionId, item);
   if (!limitTimer) limitTimer = setInterval(sendWaiting, 5000);
+  storeLimitStops();
   refreshItem(item.sessionId, item);
 }
 
@@ -89,12 +161,18 @@ function stopWaiting(sessionId) {
     clearInterval(limitTimer);
     limitTimer = 0;
   }
-  if (item) refreshItem(sessionId, item);
+  if (!item) return;
+  storeLimitStops();
+  refreshItem(sessionId, item);
 }
 
 // Another account signed in, or none: its messages must not go out.
 function forgetLimitWaits() {
   limitWaits.clear();
+  limitStops.clear();
+  limitSending.clear();
+  limitRestored.clear();
+  storeLimitStops();
   clearInterval(limitTimer);
   limitTimer = 0;
 }
@@ -116,6 +194,24 @@ async function sendStopped(item, use) {
   // S.sending: a new message is on its way, and takes this one's place.
   if (S.sending || S.running.has(sessionId) || item.over || item.checking) return;
   const waited = !use;
+  if (!S.loaded.has(sessionId)) {
+    // Kept from before a restart, in a session not opened since: its history
+    // comes first, as when it is opened.
+    const failure = loadFailures.get(sessionId);
+    if (S.loading.has(sessionId) || (failure && failure.next != null && Date.now() < failure.next)) return;
+    item.checking = true;
+    await loadSessionHistory(sessionId);
+    item.checking = false;
+    if (stoppedIn(sessionId) !== item || S.sending || S.running.has(sessionId)) return; // it got there, or is replaced
+    if (waited && limitWaits.get(sessionId) !== item) return; // cancelled meanwhile
+  }
+  const unread = loadFailures.get(sessionId);
+  if (unread) {
+    // No connection: looked at again in a few seconds. A session that is gone, or refused, will not come back.
+    if (unread.status === 404) forgetLimitStop(sessionId);
+    else if (unread.next == null) stopWaiting(sessionId);
+    return;
+  }
   if (item.lostKnown != null) {
     item.checking = true;
     const read = await reloadTranscript(sessionId).catch(() => null);
@@ -128,7 +224,12 @@ async function sendStopped(item, use) {
       return;
     }
   }
+  // Until a run starts it stays on disk, as one whose answer may be lost: an
+  // app closed now asks the server at its next start, before it sends again.
+  limitSending.set(sessionId, { ...item, waited, lostKnown: item.lostKnown ?? timesShown(sessionId, item.prompt) });
+  limitStops.delete(sessionId);
   stopWaiting(sessionId);
+  storeLimitStops();
   const items = transcriptOf(sessionId);
   const at = items.indexOf(item);
   if (at >= 0) items.splice(at, 1);
@@ -154,7 +255,7 @@ async function sendStopped(item, use) {
 
 // Another message was sent instead: the stopped one is not sent any more.
 function dropLimitStops(sessionId) {
-  stopWaiting(sessionId);
+  forgetLimitStop(sessionId);
   for (const item of transcriptOf(sessionId)) {
     if (item.type !== 'limit-stop' || item.over) continue;
     item.over = true;
@@ -186,7 +287,7 @@ function renderLimitStop(item) {
   }
   if (actions.childElementCount) node.append(actions);
   if (waiting) {
-    node.append(el('div', 'limit-stop-note', `This message goes out at ${item.sendTime}. Keep the app open.`));
+    node.append(el('div', 'limit-stop-note', `This message goes out at ${item.sendTime}. Keep the app open, or it goes out the next time you open it.`));
   }
   const link = el('button', 'notice-link limit-stop-link', 'Change what happens at the limit');
   link.addEventListener('click', openUsage);

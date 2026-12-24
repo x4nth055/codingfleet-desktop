@@ -112,6 +112,7 @@ async function restoreSession(id) {
   const state = await readPacked(id);
   if (!state || packed.get(id) !== entry) return false;
   packed.delete(id);
+  relinkLimitStop(id, state.items);
   const pending = (S.transcripts.get(id) || []).filter((item) => item.type !== 'load-error');
   S.transcripts.set(id, [...state.items, ...pending]);
   if (state.agents) {

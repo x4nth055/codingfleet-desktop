@@ -587,7 +587,7 @@ async function confirmDelete(session) {
     return;
   }
   S.sessions = S.sessions.filter((s) => s.id !== session.id);
-  stopWaiting(session.id);
+  forgetLimitStop(session.id);
   S.transcripts.delete(session.id);
   S.loaded.delete(session.id);
   S.agents.delete(session.id);

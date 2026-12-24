@@ -68,6 +68,7 @@ function onRunEvent(payload) {
       break;
     case 'run.started':
       if (run) run.runId = data.run_id;
+      settleLimitStop(sessionId);
       break;
     case 'run.meta':
       if (run) run.model = data.model;
@@ -258,6 +259,7 @@ function onRunEvent(payload) {
 function finishRun(sessionId) {
   const run = S.running.get(sessionId);
   S.running.delete(sessionId);
+  settleLimitStop(sessionId);
   // A steer a replay never got to: at the end of the answer.
   CF_STEER.flushSteers(run, (item) => putSteer(sessionId, item));
   closeLiveText(sessionId);
