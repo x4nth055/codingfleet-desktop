@@ -96,8 +96,30 @@ function terminalCwd() {
   return (session ? local(session.id).cwd : S.draftCwd) || (S.init && S.init.state.lastCwd) || null;
 }
 
+// xterm.js is the largest script of the window, and many sessions never open a
+// terminal: it is loaded with the first one.
+const XTERM_SCRIPTS = ['xterm/lib/xterm.js', 'addon-fit/lib/addon-fit.js', 'addon-web-links/lib/addon-web-links.js'];
+let xtermLoading = null;
+function loadXterm() {
+  if (!xtermLoading) {
+    xtermLoading = Promise.all(XTERM_SCRIPTS.map((file) => new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = `../../node_modules/@xterm/${file}`;
+      script.async = false; // run in this order
+      script.addEventListener('load', resolve);
+      script.addEventListener('error', () => reject(new Error('the terminal could not be loaded')));
+      document.head.append(script);
+    }))).catch((err) => {
+      xtermLoading = null; // asked again by the next one
+      throw err;
+    });
+  }
+  return xtermLoading;
+}
+
 const termTab = (id) => TERM.tabs.find((tab) => tab.id === id);
 
+// After loadXterm().
 function makeTab(view) {
   const host = el('div', 'term-host');
   const xterm = new Terminal({
@@ -155,7 +177,7 @@ async function newTerminal(shellId) {
   TERM.starting = true;
   try {
     const size = TERM.tabs.length ? { cols: TERM.tabs[0].xterm.cols, rows: TERM.tabs[0].xterm.rows } : {};
-    await document.fonts.load(`13px ${termFont()}`).catch(() => {});
+    await Promise.all([loadXterm(), document.fonts.load(`13px ${termFont()}`).catch(() => {})]);
     const view = await call(cf.createTerminal, { cwd: terminalCwd(), shell: shellId, ...size });
     const tab = makeTab(view);
     showTerminal(tab.id);
@@ -570,7 +592,11 @@ async function wireTerminal() {
   cf.onTerminalExit(onTerminalExit);
   // A window that reloaded: its terminals kept running, with what they printed.
   try {
-    const open = await call(cf.terminals);
+    let open = await call(cf.terminals);
+    if (open.length) {
+      await loadXterm();
+      open = await call(cf.terminals); // with what they printed meanwhile
+    }
     for (const view of open) {
       const tab = makeTab(view);
       tab.xterm.write(view.kept || '');

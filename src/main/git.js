@@ -38,6 +38,26 @@ function git(args, cwd) {
   });
 }
 
+// The nearest folder at or above `dir` that git would take for a repository's
+// top: it holds a .git file (a worktree), or a .git folder with a HEAD in it.
+function markedAt(dir) {
+  for (let at = path.resolve(dir); ;) {
+    const mark = path.join(at, '.git');
+    try {
+      if (fs.statSync(mark).isFile() || fs.existsSync(path.join(mark, 'HEAD'))) return at;
+    } catch { /* not here */ }
+    const up = path.dirname(at);
+    if (up === at) return null;
+    at = up;
+  }
+}
+
+// What git answered for a folder, kept while the same .git is the nearest one:
+// every refresh of the count asks, and starting a program costs far more than
+// a look at the disk. "Not a repository" is not kept: `git init` changes it.
+const roots = new Map(); // dir -> { mark, root }
+const MAX_ROOTS = 100;
+
 /** The repository a folder is in, or null. Git walks up from anywhere inside it. */
 async function repoAt(dir) {
   if (!dir) return null;
@@ -46,9 +66,17 @@ async function repoAt(dir) {
   } catch {
     return null;
   }
+  const mark = markedAt(dir);
+  const known = roots.get(dir);
+  if (known && mark && known.mark === mark) return known.root;
+  roots.delete(dir);
   const { ok, out } = await git(['rev-parse', '--show-toplevel'], dir);
-  const root = ok ? out.trim() : '';
-  return root ? path.normalize(root) : null;
+  const root = ok && out.trim() ? path.normalize(out.trim()) : null;
+  if (root && mark) {
+    if (roots.size >= MAX_ROOTS) roots.delete(roots.keys().next().value);
+    roots.set(dir, { mark, root });
+  }
+  return root;
 }
 
 /** `git status --porcelain=v1 -z`: the branch first, then one record per file. */
@@ -171,11 +199,7 @@ function walkUntracked(root, rel, budget) {
 async function summary(dir) {
   const root = await repoAt(dir);
   if (!root) return { repo: null };
-  const [status, worktree, index] = await Promise.all([
-    git(['status', '--porcelain=v1', '-z', '--branch'], root),
-    git(['diff', '--numstat', '-z', '--no-renames'], root),
-    git(['diff', '--numstat', '-z', '--no-renames', '--cached'], root),
-  ]);
+  const status = await git(['status', '--porcelain=v1', '-z', '--branch'], root);
   const repo = {
     root,
     name: path.basename(root) || root,
@@ -194,6 +218,15 @@ async function summary(dir) {
     repo.commit = head.ok ? head.out.trim() : '';
   }
 
+  // Lines are counted only where the status says there is something to count:
+  // a repository with nothing changed starts one program, not three.
+  const tracked = parsed.files.filter((entry) => entry.index !== '?');
+  const numstat = (wanted, ...args) => (wanted
+    ? git(['diff', '--numstat', '-z', '--no-renames', ...args], root) : { out: '' });
+  const [worktree, index] = await Promise.all([
+    numstat(tracked.some((entry) => entry.worktree !== ' ')),
+    numstat(tracked.some((entry) => entry.index !== ' '), '--cached'),
+  ]);
   const counts = new Map();
   addNumstat(counts, worktree.out);
   addNumstat(counts, index.out);

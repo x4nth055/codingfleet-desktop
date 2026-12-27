@@ -205,3 +205,24 @@ test('watching a repository reports the first change after it', { skip: !hasGit 
     clean(dir);
   }
 });
+
+test('a repository made or gone since the last look is noticed', { skip: !hasGit }, async () => {
+  const outer = fs.mkdtempSync(path.join(os.tmpdir(), 'cf-git-root-'));
+  const inner = path.join(outer, 'packages', 'app');
+  fs.mkdirSync(inner, { recursive: true });
+  const same = (a, b) => assert.ok(samePath(a, b), `${a} is not ${b}`);
+  try {
+    assert.equal(await git.repoAt(inner), null);
+    execFileSync('git', ['init', '-q'], { cwd: outer });
+    same(await git.repoAt(inner), outer);
+    same(await git.repoAt(inner), outer);
+    execFileSync('git', ['init', '-q'], { cwd: inner });
+    same(await git.repoAt(inner), inner);
+    fs.rmSync(path.join(inner, '.git'), { recursive: true, force: true });
+    same(await git.repoAt(inner), outer);
+    fs.rmSync(path.join(outer, '.git'), { recursive: true, force: true });
+    assert.equal(await git.repoAt(inner), null);
+  } finally {
+    clean(outer);
+  }
+});

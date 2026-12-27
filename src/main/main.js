@@ -675,6 +675,8 @@ function createWindow() {
   // Coming back to the window after editing elsewhere: the count above the
   // prompt is the first thing that should be true again.
   win.on('focus', () => { if (gitWatch) refreshGit(gitWatch); });
+  // Back without the keyboard: what changed while it was minimized (gitChanged).
+  win.on('restore', () => setImmediate(() => { if (gitStale && gitWatch) refreshGit(gitWatch); }));
   // Links open in the browser, never inside the app.
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//i.test(url)) shell.openExternal(url);
@@ -1331,6 +1333,7 @@ const idOf = (value) => {
 // full view of the same image download it once.
 const imageCache = new Map();
 const IMAGE_CACHE_SIZE = 12;
+const IMAGE_CACHE_BYTES = 48 * 1024 * 1024; // the newest is kept whatever its size
 
 async function uploadedImage(fileId) {
   if (typeof fileId !== 'string' || !fileId || fileId.length > 200) throw new Error('No image.');
@@ -1338,10 +1341,16 @@ async function uploadedImage(fileId) {
   if (!image) {
     image = await api.fileContent(fileId);
     if (!IMAGE_MIMES.has(image.type)) throw new Error('Not an image.');
-    if (imageCache.size >= IMAGE_CACHE_SIZE) imageCache.delete(imageCache.keys().next().value);
   }
   imageCache.delete(fileId);
   imageCache.set(fileId, image);
+  let bytes = 0;
+  for (const kept of imageCache.values()) bytes += kept.data.length;
+  for (const [id, kept] of imageCache) {
+    if (id === fileId || (imageCache.size <= IMAGE_CACHE_SIZE && bytes <= IMAGE_CACHE_BYTES)) break;
+    imageCache.delete(id);
+    bytes -= kept.data.length;
+  }
   return image;
 }
 
@@ -1371,6 +1380,9 @@ const fileIndexCache = new Map(); // folder -> { at, index }
 let gitWatch = null;          // { key, sessionId, dir }
 let gitBusy = false;
 let gitQueued = null;
+let gitStale = false;         // something changed that nobody has looked at yet
+let gitRestUntil = 0;         // no look for a change on disk before this time
+let gitLater = null;
 
 function gitFolder({ sessionId, cwd } = {}) {
   const id = sessionIdOf(sessionId);
@@ -1386,6 +1398,9 @@ async function refreshGit(target, push = true) {
     return;
   }
   gitBusy = true;
+  gitStale = false;
+  clearTimeout(gitLater);
+  const started = Date.now();
   try {
     const summary = await git.summary(target.dir);
     gitCache.set(target.key, { at: Date.now(), dir: target.dir, summary });
@@ -1394,6 +1409,7 @@ async function refreshGit(target, push = true) {
     // The folder went away, or git is not installed: the window keeps what it
     // had until the next session or click asks again.
   } finally {
+    gitRestUntil = Date.now() + Math.min(5000, 4 * (Date.now() - started));
     gitBusy = false;
     const queued = gitQueued;
     gitQueued = null;
@@ -1401,10 +1417,25 @@ async function refreshGit(target, push = true) {
   }
 }
 
+// Something was written in the folder. A minimized window shows no count: it
+// is worked out when the window comes back. And where a look takes long (a very
+// large repository), a build that keeps writing must not keep git running: it
+// rests four times as long as it worked, five seconds at most.
+function gitChanged(target) {
+  if (!win || win.isDestroyed() || win.isMinimized()) {
+    gitStale = true;
+    return;
+  }
+  clearTimeout(gitLater);
+  gitLater = setTimeout(() => {
+    if (gitWatch && gitWatch.key === target.key) refreshGit(target);
+  }, Math.max(0, gitRestUntil - Date.now()));
+}
+
 function pointGitWatch(target) {
   if (gitWatch && gitWatch.key === target.key) return;
   gitWatch = target;
-  git.watch(target.dir, () => refreshGit(target));
+  git.watch(target.dir, () => gitChanged(target));
 }
 
 function registerIpc() {
@@ -2020,8 +2051,10 @@ function registerIpc() {
     const cached = fileIndexCache.get(dir);
     if (cached && Date.now() - cached.at < 10_000) return cached.index;
     const index = await fileIndex.listFiles(dir);
-    fileIndexCache.set(dir, { at: Date.now(), index });
-    if (fileIndexCache.size > 8) fileIndexCache.delete(fileIndexCache.keys().next().value);
+    const entry = { at: Date.now(), index };
+    fileIndexCache.set(dir, entry);
+    // Tens of thousands of names: let go of once too old to answer with.
+    setTimeout(() => { if (fileIndexCache.get(dir) === entry) fileIndexCache.delete(dir); }, 10_000).unref();
     return index;
   });
 

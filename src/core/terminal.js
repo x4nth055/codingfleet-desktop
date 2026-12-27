@@ -9,6 +9,7 @@ const path = require('path');
 
 const MAX_TERMINALS = 12;
 const KEEP_CHARS = 200_000;   // what a terminal remembers for a reload
+const KEEP_SLACK = 100_000;  // cut back only this far past it, not on every chunk
 const FLUSH_MS = 8;           // output collected this long goes in one message
 
 function exists(file) {
@@ -131,7 +132,8 @@ class Terminals {
   }
 
   output(term, data) {
-    term.kept = (term.kept + data).slice(-KEEP_CHARS);
+    term.kept += data;
+    if (term.kept.length > KEEP_CHARS + KEEP_SLACK) term.kept = term.kept.slice(-KEEP_CHARS);
     term.pending += data;
     if (!term.timer) term.timer = setTimeout(() => this.flush(term), FLUSH_MS);
   }
@@ -200,7 +202,7 @@ class Terminals {
 
   // The open terminals with what each printed lately, for a window that reloaded.
   list() {
-    return [...this.terms.values()].map((term) => ({ ...this.view(term), kept: term.kept }));
+    return [...this.terms.values()].map((term) => ({ ...this.view(term), kept: term.kept.slice(-KEEP_CHARS) }));
   }
 }
 

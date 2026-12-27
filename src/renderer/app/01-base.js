@@ -354,6 +354,7 @@ function setMarkdown(node, text) {
   finishMarkdown(node, new Set());
   // Drawn whole: a streamed frame that follows starts over (streamMarkdown).
   node.mdBlocks = null;
+  node.mdRead = null;
   node.mdGuess = null;
   node.mdText = text;
   node.mdFinal = true;
@@ -451,11 +452,46 @@ function hasRawHtml(token) {
   return found;
 }
 
+// Reading the source into tokens is kept too (`before`: what this returned for
+// the last frame): text added at the end changes only the last blocks, so only
+// those are read again. Reading starts over at a block that follows a blank
+// line and has another block after it: nothing added below can reach above it.
+// A link definition can, so an answer that has one is read whole every time;
+// so is one whose blocks marked does not give back exactly as they were written
+// (`end`: a list in a quote, broken off), where a block's place is not known.
+function streamTokens(before, source, options) {
+  const text = source.replace(/\r\n|\r/g, '\n'); // as marked does, so that lengths agree
+  if (before && !before.linked && before.end === before.text.length && text.startsWith(before.text)) {
+    const { tokens } = before;
+    let at = tokens.length;
+    let offset = before.end;
+    for (let blocks = 0; at > 0;) {
+      at--;
+      offset -= tokens[at].raw.length;
+      if (tokens[at].type === 'space') continue;
+      if (++blocks >= 2 && at > 0 && tokens[at - 1].type === 'space') break;
+    }
+    if (at > 0 && text.startsWith(tokens[at].raw, offset)) {
+      const tail = marked.lexer(text.slice(offset), options);
+      if (!Object.keys(tail.links).length) return readTokens(text, tokens.slice(0, at).concat(tail), false);
+    }
+  }
+  const tokens = marked.lexer(text, options);
+  return readTokens(text, tokens, Object.keys(tokens.links).length > 0, tokens.links);
+}
+
+const readTokens = (text, tokens, linked, links = {}) => ({
+  text, tokens, linked, links, end: tokens.reduce((sum, token) => sum + token.raw.length, 0),
+});
+
 function streamMarkdown(node, text, live) {
   const source = text || '';
   const options = { ...marked.getDefaults(), gfm: true, breaks: false };
-  const tokens = marked.lexer(source, options);
-  const links = JSON.stringify(tokens.links || {});
+  const read = streamTokens(node.mdRead, source, options);
+  // Only an answer still being written is read again.
+  node.mdRead = live ? read : null;
+  const { tokens } = read;
+  const links = JSON.stringify(read.links);
   let blocks = node.mdBlocks && node.mdLinks === links ? node.mdBlocks : null;
   if (!blocks) {
     blocks = [];

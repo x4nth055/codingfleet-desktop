@@ -291,6 +291,7 @@ async function runInNewTerminal(command) {
   termStore('open', 1);
   renderTerminalPanel();
   try {
+    await loadXterm();
     const view = await call(cf.createTerminal, { cwd: terminalCwd() });
     const tab = makeTab(view);
     showTerminal(tab.id);

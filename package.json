@@ -52,8 +52,28 @@
     "files": [
       "src/**/*",
       "build/icon-256.png",
-      "package.json"
+      "package.json",
+      "!node_modules/**/*.{map,ts,mts,cts,flow,scss,md}",
+      "!node_modules/{@types,node-addon-api}/**",
+      "!node_modules/@highlightjs/cdn-assets/{es,styles}/**",
+      "!node_modules/@highlightjs/cdn-assets/{highlight,core}.js",
+      "!node_modules/@highlightjs/cdn-assets/languages/!(dockerfile|powershell|dart|scala|elixir|haskell|nginx|protobuf|groovy|gradle|cmake|julia|clojure|erlang|fsharp|ocaml|latex|properties|nix|apache|vim|x86asm|llvm|fortran|matlab|twig|handlebars|prolog|crystal|d|nim|elm|vbscript|applescript|awk|tcl).min.js",
+      "node_modules/@highlightjs/cdn-assets/styles/{github,github-dark}.min.css",
+      "node_modules/@highlightjs/cdn-assets/styles/base16/green-screen.min.css",
+      "!node_modules/@fontsource-variable/*/files/!(*-wght-normal).woff2",
+      "!node_modules/@fontsource-variable/*/!(index).css",
+      "!node_modules/@xterm/**/*.mjs",
+      "!node_modules/@xterm/*/src/**",
+      "!node_modules/dompurify/{src/**,dist/!(purify.min).*}",
+      "!node_modules/marked/{bin/**,man/**,lib/!(marked.umd).js}",
+      "!node_modules/qrcode-generator/{experiment/**,dist/*.mjs}",
+      "!node_modules/js-yaml/{dist,bin}/**",
+      "!node_modules/node-pty/{deps,src,third_party,scripts,typings}/**",
+      "!node_modules/node-pty/**/*.{pdb,test.js}",
+      "!node_modules/node-pty/prebuilds/!(${platform}-${arch})/**",
+      "!node_modules/node-pty/prebuilds/*/conpty/**"
     ],
+    "afterPack": "scripts/check-package.cjs",
     "asarUnpack": [
       "node_modules/node-pty/**"
     ],

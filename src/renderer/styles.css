@@ -143,11 +143,18 @@ button, input, textarea, select, a { -webkit-app-region: no-drag; }
 .session-title { font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .session-time { padding-right: 4px; font-size: 12px; color: var(--faint); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .dot { width: 7px; height: 7px; border-radius: 50%; align-self: center; }
-.dot.running { background: var(--accent); animation: pulse 1.6s infinite; }
+/* What moves while a run goes (this ring, the shimmer, the spinner) animates
+   only transform and opacity: the GPU moves what is already painted. A shadow
+   or a background-position is painted again on every frame, for the whole run. */
+.dot.running, .agent-dot.running { position: relative; background: var(--accent); }
+.dot.running::after, .agent-dot.running::after {
+  content: ""; position: absolute; inset: 0; border-radius: 50%; background: var(--accent);
+  pointer-events: none; animation: pulse 1.6s infinite;
+}
+/* A 7px dot: three times its size is a ring 7px wide. */
 @keyframes pulse {
-  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 55%, transparent); }
-  70% { box-shadow: 0 0 0 7px color-mix(in srgb, var(--accent) 0%, transparent); }
-  100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 0%, transparent); }
+  0% { transform: scale(1); opacity: .55; }
+  70%, 100% { transform: scale(3); opacity: 0; }
 }
 .sidebar-empty { color: var(--faint); font-size: 13px; padding: 16px 10px; }
 .account { min-width: 0; grid-template-columns: minmax(0, 1fr); border-top: 1px solid var(--line); padding: 12px 16px 12px; display: grid; gap: 5px; font-size: 12.5px; }
@@ -540,15 +547,25 @@ button, input, textarea, select, a { -webkit-app-region: no-drag; }
 
 .working { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--muted); padding: 2px 0; }
 .working .hint { font-variant-numeric: tabular-nums; }
+/* A light that runs along the words. The words stand still in the text color;
+   a veil in the faint one, clear in the middle of each wave, slides over them.
+   It only darkens (in a light theme, only lightens), so it colors the letters
+   and leaves what is behind them (--shimmer-bg) alone. A wave is twice as wide
+   as the words, and one passes every 1.1s. See .dot.running for why it is a
+   transform. */
 .shimmer {
-  background: linear-gradient(90deg, var(--faint) 0%, var(--text) 50%, var(--faint) 100%);
-  background-size: 200% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  animation: shimmer 2.2s linear infinite;
+  position: relative; isolation: isolate; overflow: hidden; white-space: nowrap;
+  color: var(--text); background: var(--shimmer-bg, var(--bg));
+  will-change: transform; /* smooths the letters in gray: colored edges would show through the blend */
 }
-@keyframes shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+.shimmer::after {
+  content: ""; position: absolute; top: 0; bottom: 0; left: -200%; width: 300%;
+  background: linear-gradient(90deg, var(--faint), transparent 50%, var(--faint)) 0 0 / 66.6667% 100%;
+  mix-blend-mode: darken; pointer-events: none; animation: shimmer 1.1s linear infinite;
+}
+:root[data-theme="light"] .shimmer::after { mix-blend-mode: lighten; }
+@keyframes shimmer { to { transform: translateX(66.6667%); } }
+.ap-body .shimmer { --shimmer-bg: var(--sidebar); }
 
 /* ── Empty state ─────────────────────────────────────────── */
 .empty { max-width: 600px; margin: 10vh auto 0; display: grid; justify-items: center; gap: 12px; text-align: center; }
@@ -1035,7 +1052,6 @@ body.panel-resizing * { cursor: ew-resize !important; }
 .ap-tab:hover { color: var(--text); border-color: var(--line-3); }
 .ap-tab.selected { color: var(--text); background: var(--panel-2); border-color: var(--line-3); }
 .ap-tab .agent-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--faint); }
-.agent-dot.running { background: var(--accent); animation: pulse 1.6s infinite; }
 .agent-dot.waiting { background: var(--amber); }
 .agent-dot.done { background: var(--green); }
 .agent-dot.failed, .agent-dot.cancelled { background: var(--red); }

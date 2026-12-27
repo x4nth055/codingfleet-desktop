@@ -26,6 +26,7 @@ const SETTLE_MS = 350;
 // For the app's own window to finish minimizing.
 const STEP_ASIDE_MS = 300;
 const INDICATOR_SIZE = { width: 480, height: 46 };
+const INDICATOR_KEEP_MS = 60_000; // how long the hidden pill is kept after a run
 const TYPE_CHUNK = 80;
 const SHOT_QUALITY = 80;
 
@@ -68,6 +69,7 @@ function createComputer({ getWindow, enabled, cacheDir, log, onStop, onImage, is
   const sessions = new Map();   // session id -> { displayId, targets, stopped, controller }
   const active = new Set();     // sessions whose run is using the computer now
   let indicator = null;
+  let indicatorTimer = null;
   // What the pill says: the last action, which stays until the next one, and
   // how many there have been since the agent took the computer.
   let indicatorState = { doing: '', steps: 0, waiting: false };
@@ -145,6 +147,7 @@ function createComputer({ getWindow, enabled, cacheDir, log, onStop, onImage, is
 
   // ── The pill and the Stop key ─────────────────────────────────────────────
   function showIndicator(display) {
+    clearTimeout(indicatorTimer);
     const area = display.workArea;
     const bounds = {
       x: Math.round(area.x + (area.width - INDICATOR_SIZE.width) / 2),
@@ -256,6 +259,13 @@ function createComputer({ getWindow, enabled, cacheDir, log, onStop, onImage, is
     releaseShortcut();
     indicatorState = { doing: '', steps: 0, waiting: false };
     if (indicator && !indicator.isDestroyed()) indicator.hide();
+    // A hidden window is a whole process: kept for a next run that comes soon,
+    // then closed (showIndicator makes another).
+    clearTimeout(indicatorTimer);
+    indicatorTimer = setTimeout(() => {
+      if (indicator && !indicator.isDestroyed() && !active.size) indicator.destroy();
+    }, INDICATOR_KEEP_MS);
+    indicatorTimer.unref?.();
     const win = mainWindow();
     if (win) win.setContentProtection(false);
     if (steppedAside) {
@@ -593,6 +603,7 @@ function createComputer({ getWindow, enabled, cacheDir, log, onStop, onImage, is
     stopAll,
     dispose() {
       releaseShortcut();
+      clearTimeout(indicatorTimer);
       if (indicator && !indicator.isDestroyed()) indicator.destroy();
       if (backend) backend.stop();
     },

@@ -15,6 +15,8 @@ const crypto = require('crypto');
 // What one job keeps of its output. Past this the oldest part is dropped and
 // the next read says how much.
 const MAX_BUFFER_CHARS = 1_000_000;
+// The output is cut back to that once it is this far past it, not on every chunk.
+const BUFFER_SLACK_CHARS = 250_000;
 // What one read returns at most: the newest part, with a note on the rest.
 const MAX_READ_CHARS = 50_000;
 // read_background's longest wait: the server's READ_BACKGROUND_MAX_WAIT_S, the
@@ -144,16 +146,19 @@ class BackgroundJobs {
       text: '', dropped: 0, readTo: 0, waiters: new Set(), url: null,
     };
     job.exited = new Promise((resolve) => { job.markExited = resolve; });
+    let recent = ''; // the last lines, where the address is looked for
     const append = (chunk) => {
-      job.text += chunk.toString('utf8');
-      if (job.text.length > MAX_BUFFER_CHARS) {
+      const added = chunk.toString('utf8');
+      job.text += added;
+      recent = (recent + added).slice(-4000);
+      if (job.text.length > MAX_BUFFER_CHARS + BUFFER_SLACK_CHARS) {
         const cut = job.text.length - MAX_BUFFER_CHARS;
         job.text = job.text.slice(cut);
         job.dropped += cut;
       }
       this.wake(job);
       // The window offers to open a dev server once it says where it is.
-      const url = localUrl(job.text.slice(-4000));
+      const url = localUrl(recent);
       if (url && url !== job.url) {
         job.url = url;
         this.changed(job);
