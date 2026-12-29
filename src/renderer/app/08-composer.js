@@ -375,6 +375,7 @@ function renderComposer() {
   const prompt = $('prompt');
   prompt.placeholder = running
     ? 'Send a message to steer the agent while it works…'
+    : planOf() ? 'Describe what to plan…'
     : session ? 'Reply to CodingFleet…' : 'Ask CodingFleet to build, fix or explain something…';
 
   const sandbox = session ? session.executor !== 'client' : S.draftSandbox;
@@ -405,11 +406,14 @@ function renderComposer() {
 
   $('attachButton').replaceChildren(icon('plus'));
   $('attachButton').setAttribute('aria-label', 'Attach');
-  $('permButton').replaceChildren(
-    icon(S.permission === 'auto' ? 'bolt' : 'shield'),
-    el('span', null, S.permission === 'auto' ? 'Auto-approve' : 'Ask before changes'),
-    icon('caret', 'icon caret'),
-  );
+  const mode = modeOf();
+  $('permButton').replaceChildren(icon(mode.icon), el('span', null, mode.name), icon('caret', 'icon caret'));
+  $('permButton').classList.toggle('plan', mode.id === 'plan');
+  $('permButton').title = mode.id === 'plan'
+    ? `The agent answers with a plan. Its commands follow ${MODES[S.permission].name} (${altLabel()}P: turn plan mode off)`
+    : `What the agent may do without asking (${altLabel()}P: plan mode)`;
+
+  renderPlan();
 
   $('hint').textContent = running ? 'Enter to steer' : '';
   updateSendButton(); // and the cost hint with it
@@ -1131,6 +1135,7 @@ async function sendMessage() {
       S.loaded.add(session.id);
       id = session.id;
       S.current = id;
+      draftPlanTo(id);
       // What was attached to the draft belongs to the session it became: if an
       // upload fails now, the others can still be sent with the next try.
       const createdTarget = attachTarget().key;
@@ -1164,13 +1169,14 @@ async function sendMessage() {
     forgetDraft(typedIn);
     autosize();
     dropLimitStops(id);
-    transcriptOf(id).push({ type: 'user', text, at: nowIso(), files: sentFiles });
+    const plan = planOf(id);
+    transcriptOf(id).push({ type: 'user', text, at: nowIso(), files: sentFiles, ...(plan ? { plan } : {}) });
     clearAttachments();
     dropWatch(id);
     const session = S.sessions.find((s) => s.id === id);
     const sent = {
-      message: withReferences(text, sentFiles), model: S.model,
-      executor: session ? session.executor : 'client', files: uploadedIds(sentFiles),
+      message: plan ? CF_PLAN.withPlan(withReferences(text, sentFiles)) : withReferences(text, sentFiles), model: S.model,
+      executor: session ? session.executor : 'client', files: uploadedIds(sentFiles), ...(plan ? { plan } : {}),
     };
     S.running.set(id, { runId: null, started: Date.now(), turnStart: transcriptOf(id).length, sent });
     started = true;

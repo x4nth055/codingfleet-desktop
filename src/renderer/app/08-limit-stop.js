@@ -23,7 +23,7 @@ function storeLimitStops() {
     // An image's preview is large, and is read again by its id.
     const files = ((item.prompt && item.prompt.files) || []).map(({ key, name, size, kind, status, fileId, location, path, ref, inside }) => (
       { key, name, size, kind, status, fileId, location, path, ref, inside }));
-    const prompt = item.prompt && { type: 'user', text: item.prompt.text, at: item.prompt.at, from: item.prompt.from, files };
+    const prompt = item.prompt && { type: 'user', text: item.prompt.text, at: item.prompt.at, from: item.prompt.from, plan: item.prompt.plan, files };
     const waiting = limitStops.has(id) ? limitWaits.get(id) === item || limitRestored.has(id) : Boolean(item.waited);
     return [id, { ...rest, prompt, waiting }];
   });

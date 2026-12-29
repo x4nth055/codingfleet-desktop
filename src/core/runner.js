@@ -8,6 +8,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 
 const api = require('./api');
 const { diffLines } = require('./diff');
+const planMode = require('./plan-mode');
 const { CLIENT_TOOLS, executeTool, isInside, writeTarget } = require('./tools');
 
 // Bigger files are listed as changed, without a line diff.
@@ -42,8 +43,9 @@ class Run {
    * @param {(handoff: { child, command, cwd, text }) => object} [o.adopt] Keeps a command
    *   the user moved to the background (BackgroundJobs.adopt); without it a
    *   command cannot move there.
+   * @param {boolean} [o.plan] The run only plans (core/plan-mode.js): calls that write a file are refused.
    */
-  constructor({ sessionId, cwd, approve, onEvent, localTools, clientHandlers, recovery, journal, confirmRetry, adopt }) {
+  constructor({ sessionId, cwd, approve, onEvent, localTools, clientHandlers, recovery, journal, confirmRetry, adopt, plan }) {
     this.sessionId = sessionId;
     this.cwd = cwd;
     this.localTools = localTools || new Map();
@@ -53,6 +55,7 @@ class Run {
     this.journal = journal || null;
     this.confirmRetry = confirmRetry || (() => 'deny');
     this.adopt = adopt || null;
+    this.plan = plan === true;
     this.runId = recovery?.runId || null;
     this.ended = null;
     // The server refused the start itself: no run exists, so nothing is left to recover.
@@ -202,6 +205,10 @@ class Run {
           if (retry !== 'allow') {
             result = { output: 'The desktop stopped while this tool was running. Its outcome is unknown; the user chose not to repeat it.', is_error: true };
           } else retryApproved = true;
+        }
+        // Before anyone is asked: a yes would not make it part of a plan.
+        if (!result && this.plan && writeTarget(call.name, call.arguments, this.cwd)) {
+          result = { output: planMode.refusal(call.name), is_error: true };
         }
         if (!result) {
           // approve() answers at once when nothing needs asking, and with a

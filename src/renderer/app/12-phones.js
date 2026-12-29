@@ -506,11 +506,16 @@ async function runFromPhone(request) {
     if (S.running.has(id)) throw new Error('This session is already working. Wait for it to finish.');
     // The main process stopped waiting: a run started now would be one the phone was told failed.
     if (Date.now() > request.expires) throw new Error('This computer took too long to answer.');
-    const bubble = { type: 'user', text, at: nowIso(), files: [], from: request.from || 'Phone' };
+    // A session left in plan mode here still plans.
+    const plan = planOf(id);
+    const bubble = { type: 'user', text, at: nowIso(), files: [], from: request.from || 'Phone', ...(plan ? { plan } : {}) };
     dropLimitStops(id);
     transcriptOf(id).push(bubble);
     dropWatch(id);
-    const sent = { message: text, model, executor: 'client', files: Array.isArray(request.files) ? request.files : [] };
+    const sent = {
+      message: plan ? CF_PLAN.withPlan(text) : text, model, executor: 'client',
+      files: Array.isArray(request.files) ? request.files : [], ...(plan ? { plan } : {}),
+    };
     S.running.set(id, { runId: null, started: Date.now(), turnStart: transcriptOf(id).length, sent });
     started = true;
     const session = S.sessions.find((s) => s.id === id);

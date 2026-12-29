@@ -452,13 +452,94 @@ function readOnlyCommand(command, cwd, shell = 'bash') {
   return commands.every((words) => psCommandReads(words, cwd, opens, piped));
 }
 
+// ── What a search looks for ───────────────────────────────────────────────
+// `grep -rn "event.key" src` looks for words; it does not open a file named
+// event.key. Only where the words can end up nowhere but on the screen:
+// `grep -o ".env" a.md | xargs cat` opens what it finds.
+
+// The options of grep and rg whose value is the next word. It is not the pattern.
+const SEARCH_VALUES = { rg: /^-[ABCmgtTjMrE]$/, grep: /^-[ABCmdD]$/ };
+// Options that hold the pattern, or a file of patterns, among others: then no
+// word stands for the pattern by its place. GNU takes long ones shortened.
+const HOLDS_PATTERN = /^(-[A-Za-z]*[ef]|--(reg|fi))/;
+// -e alone, or after flags that take no value: the next word is the pattern.
+const PATTERN_NEXT = { rg: /^(-e|--regexp)$/, grep: /^(-[nrRiwvlLcohHsEFGPIaxqzT]*e|--regexp)$/ };
+
+// The places of a search's patterns among its arguments.
+function patternPlaces(kind, args) {
+  const places = new Set();
+  const end = args.indexOf('--');
+  const options = end < 0 ? args : args.slice(0, end);
+  if (options.some((w) => HOLDS_PATTERN.test(w) || PATTERN_OPTIONS.test(w))) {
+    options.forEach((w, i) => {
+      if (PATTERN_NEXT[kind].test(w) && i + 1 < options.length) places.add(i + 1);
+    });
+    return places;
+  }
+  for (let i = 0; i < args.length; i++) {
+    if (i === end) continue;
+    if (i < options.length && args[i].length > 1 && args[i].startsWith('-')) {
+      if (SEARCH_VALUES[kind].test(args[i])) i++;
+      continue;
+    }
+    places.add(i);
+    break;
+  }
+  return places;
+}
+
+// Commands that take no file's name from the pipe, and run nothing.
+function onlyShows([name, ...args]) {
+  if ((DENIED[name] || []).some((re) => args.some((w) => re.test(w)))) return false;
+  if (READERS.has(name) || NO_PATHS.has(name) || name === 'cd') return true;
+  // The lines of a file, as agents read them: sed -n '10,40p' a.js
+  if (name === 'sed') return args[0] === '-n' && /^\d+(,\d+)?p$/.test(args[1] || '') && !args.slice(2).some((w) => w.startsWith('-'));
+  return name === 'git' && (GIT_READS.has(args[0]) || (args[0] === 'grep' && !args.some((w) => /^(-O|--o)/.test(w))));
+}
+
+function psPatternPlaces(args) {
+  for (let i = 0; i < args.length; i++) {
+    if (PS_PATTERN.test(args[i])) return new Set(i + 1 < args.length ? [i + 1] : []);
+  }
+  return new Set(args.length && !args[0].startsWith('-') && !args.some((w) => PS_PATTERN.test(w.split(':')[0])) ? [0] : []);
+}
+
+/**
+ * The commands of a line without what its searches look for, or null when the
+ * line has no search, cannot be read here, or could make a file's name of it.
+ */
+function withoutSearchPatterns(command, shell = 'bash') {
+  const commands = commandsOf(command, shell);
+  if (!commands) return null;
+  const drop = (words, first, places) => words.filter((_, i) => i < first || !places.has(i - first));
+  if (shell === 'powershell') {
+    const names = commands.map(([name]) => name.toLowerCase());
+    const isSearch = (name) => name === 'select-string' || name === 'sls';
+    const at = names.findIndex(isSearch);
+    // What comes after the search may take its text for a path; what comes before cannot.
+    const fine = names.every((name, i) => isSearch(name) || PS_NO_PATHS.has(name) || PS_CD.has(name) || PS_PWD.has(name)
+      || (i < at && (PS_READERS.has(name) || PS_LISTERS.has(name))));
+    if (at < 0 || !fine) return null;
+    return commands.map((words, i) => (isSearch(names[i]) ? drop(words, 1, psPatternPlaces(words.slice(1))) : words));
+  }
+  let found = false;
+  if (!commands.every(onlyShows)) return null;
+  const rest = commands.map((words) => {
+    const first = words[0] === 'git' && words[1] === 'grep' ? 2 : 1;
+    if (first === 1 && !SEARCHES.has(words[0])) return words;
+    found = true;
+    return drop(words, first, patternPlaces(words[0] === 'rg' ? 'rg' : 'grep', words.slice(first)));
+  });
+  return found ? rest : null;
+}
+
 /**
  * Whether the shell would hand a command a secret's name that guard.js, which
  * splits a line on quotes and the like, does not see: `cat .en""v` is
  * `cat .env`. False when the line cannot be read here at all.
  */
 function namesSecret(command, shell = 'bash') {
-  const commands = commandsOf(command, shell);
+  const commands = withoutSearchPatterns(command, shell) || commandsOf(command, shell);
   return Boolean(commands) && commands.some((words) => words.some(secretWord));
 }
 
@@ -589,4 +670,4 @@ function withoutFileDeletes(command, cwd, shell = 'bash') {
   return rest;
 }
 
-module.exports = { readOnlyCommand, commandsOf, namesSecret, withoutFileDeletes };
+module.exports = { readOnlyCommand, commandsOf, namesSecret, withoutFileDeletes, withoutSearchPatterns };

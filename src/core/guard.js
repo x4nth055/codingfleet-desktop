@@ -261,6 +261,14 @@ function onlyDeletesFiles(text, { cwd, shell } = {}) {
   return deletesAreOrdinary(text);
 }
 
+// Whether a line names a file that holds secrets. Not what a search looks for:
+// `grep -rn "event.key" src` opens no file of that name.
+function namesSecretFile(text, { shell } = {}) {
+  if (!words(text).some(isSecretPath)) return false;
+  const rest = shell ? require('./read-only').withoutSearchPatterns(text, shell) : null;
+  return !rest || rest.some((command) => command.some((word) => words(word).some(isSecretPath)));
+}
+
 /**
  * Why a command must be asked about whatever the mode, or null. `where`
  * ({ cwd, shell }, the shell as read-only.js names it) lets deletes of files
@@ -270,7 +278,7 @@ function commandRisk(command, where) {
   const text = String(command || '');
   if (destructive(text) && !onlyDeletesFiles(text, where)) return DESTRUCTIVE;
   if (REMOTE_SCRIPTS.some((re) => re.test(text))) return REMOTE_SCRIPT;
-  if (ENV_DUMP.some((re) => re.test(text)) || words(text).some(isSecretPath)) return SECRETS;
+  if (ENV_DUMP.some((re) => re.test(text)) || namesSecretFile(text, where)) return SECRETS;
   return null;
 }
 

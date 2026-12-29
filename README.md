@@ -47,6 +47,7 @@ Open the app, click **Sign in with your browser**, and approve. That's all.
 | 🧑‍💻 **Works on your real code** | Reads, edits and runs things in the folder you pick. |
 | 🛡️ **You stay in control** | Every command and every file change waits for your OK. |
 | ↩️ **Undo** | Puts back every file a run changed, in one click. |
+| 🗺️ **Plan mode** | The agent reads your code and writes a plan first, and changes nothing. Plan with a strong model, then build with a cheaper one in one click. |
 | 🧭 **Steer a run** | Send a correction while the agent works. |
 | ☁️ **Cloud sandbox** | Or let the agent work on CodingFleet's servers instead of your PC. |
 | 🌿 **Git worktrees** | Optional: a session gets its own branch and folder, so sessions on one repository never edit the same files. Merge it back in one click. |
@@ -175,7 +176,8 @@ Several can be joined with `|`, `&&`, `||` or `;`, and output can go to `/dev/nu
 more asks as before: a variable, `$(…)`, a redirection to a file, or a flag that writes or
 runs something (`find -exec`, `sort -o`, `rg --pre`, `git diff --output`). Naming a secret
 such as `.env` still asks, and so does reading files through a wildcard that could match one
-(`cat .env*`, `cat *.pem`).
+(`cat .env*`, `cat *.pem`). What a search looks for is not a file: `grep -rn "event.key" src`
+runs at once, unless what it finds goes on to a command that could open it (`| xargs cat`).
 
 On Windows without Git for Windows, commands run in PowerShell, and these run at once:
 
@@ -202,14 +204,29 @@ A command the agent waits for can move there too. After it has run 10 seconds, i
 offers **Run in background**: the agent gets what the command printed so far and its id, and
 continues while the command keeps running.
 
-### Ask before changes, or Auto-approve
+### Ask before changes, Auto-approve, or Plan
 
-Switch with the shield button.
+Switch with the mode button in the composer.
 
 - **Auto-approve** (default): only the protected actions above still ask. Use it only in a
   folder you can afford to lose.
 - **Ask before changes**: you answer **Allow**, **Deny** or **Allow all this session**.
   "Allow all" allows that *kind* of action, for example every command.
+- **Plan**: see below. It is kept for each session; the two above are one choice for the app.
+
+### Plan mode
+
+Choose **Plan** in the mode button's menu, or press Alt+P, and say what you want. The agent reads the project and
+answers with a plan. Reply to change it, or click **Build with …** to turn plan mode off and
+have the plan carried out.
+
+- Each mode keeps its own model. The one you pick while planning is used for your next plan
+  too, and building goes back to the model the session had.
+- The tools that write files (`fs_write`, `fs_edit`) are refused while it plans, for
+  sub-agents too. In a cloud sandbox they are not refused: the agent is told not to use them.
+- Commands still run, because the agent looks around with them. It is told to only read with
+  them, and they follow the mode you had before Plan: after Auto-approve, a command it should
+  not have run is not stopped.
 
 ### Undoing a run
 
@@ -282,7 +299,7 @@ To turn it off, switch off **Phones can use this computer** in Settings > Phones
 stops listening at once. **Remove** signs a phone out of your account. With no phone linked,
 the app does not listen at all.
 
-## Project instructions (`AGENTS.md`)
+## Project instructions (`AGENTS.md`, `CLAUDE.md`…)
 
 Put an `AGENTS.md` file in your folder, and the agent follows it:
 
@@ -290,6 +307,12 @@ Put an `AGENTS.md` file in your folder, and the agent follows it:
 - Run `npm test` before you say a change works.
 - Never edit anything under `generated/`.
 ```
+
+A project without one is read from the file it has for another agent. The first of these that
+is there and not empty is used, and the conversation says which: `AGENTS.md`, `AGENT.md`,
+`CLAUDE.md`, `.claude/CLAUDE.md`, `GEMINI.md`, `.github/copilot-instructions.md`,
+`.cursor/rules/` (the rules with `alwaysApply: true`), `.cursorrules`, `.windsurfrules`,
+`.clinerules`.
 
 ## What a run costs
 

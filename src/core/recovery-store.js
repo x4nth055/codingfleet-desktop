@@ -188,8 +188,9 @@ class RecoveryStore {
     }
   }
 
-  start(sessionId, cwd) {
-    this.data.active[sessionId] = { sessionId, cwd, runId: null, calls: {}, changes: {} };
+  // `plan`: the run only plans, and still does when it is picked up after a crash.
+  start(sessionId, cwd, { plan = false } = {}) {
+    this.data.active[sessionId] = { sessionId, cwd, runId: null, calls: {}, changes: {}, ...(plan ? { plan: true } : {}) };
     this.saveActive();
     return this.data.active[sessionId];
   }

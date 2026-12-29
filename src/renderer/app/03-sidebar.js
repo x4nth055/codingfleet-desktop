@@ -515,6 +515,7 @@ async function duplicateSession(id) {
     const source = local(id);
     S.init.state.sessions[copy.id] = {
       cwd: source.cwd || null, model: source.model, label: copy.title || '', ...(source.folder ? { folder: source.folder } : {}),
+      ...(source.plan ? { plan: true, buildModel: source.buildModel } : {}),
     };
     S.sessions = [copy, ...S.sessions];
     await selectSession(copy.id);

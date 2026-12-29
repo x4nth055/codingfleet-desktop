@@ -162,3 +162,41 @@ test('a local MCP server may print JSON that is not a message', () => {
   const server = new McpServer({ id: 'x', name: 'x', command: 'node', args: [] });
   assert.doesNotThrow(() => server.onData('null\n42\n"text"\n[]\n'));
 });
+
+test('what a search looks for is not a file: event.key does not read a key', () => {
+  const reason = (command) => tools.approvalReason('run_command', { command }, cwd);
+  const risk = (command, shell) => guard.commandRisk(command, { cwd, shell });
+  for (const command of [
+    'grep -rn "event.key" src', 'grep -rn "event.key === \'Enter\'\\|key === \'Escape\'" src/app/*.js | head -60', 'grep -n event.key a.js',
+    'cd src && grep -rn "event.key" . | sort | uniq -c', 'grep -A 3 "event.key" a.js', 'grep -m 1 -rn event.key src', 'rg -g "*.js" event.key src',
+    'rg event.key', 'grep -e event.key -e other src', 'grep -rne event.key src', 'grep -rn -- event.key src', 'grep -rn ".env" README.md',
+    'git grep -n event.key', 'git grep event.key -- src', "sed -n '1,40p' a.js && grep -n event.key a.js", 'cat a.js | grep event.key',
+  ]) {
+    assert.equal(risk(command, 'bash'), null, command);
+    assert.notEqual(tools.SHELL.kind === 'bash' && reason(command), guard.SECRETS, command);
+  }
+  for (const command of ['Select-String "event.key" src\\a.js', 'Get-ChildItem src | Select-String -Pattern event.key | Select-Object -First 5']) {
+    assert.equal(risk(command, 'powershell'), null, command);
+  }
+});
+
+test('a search still asks when it opens a secret, or what it finds could be opened', () => {
+  for (const command of [
+    'grep KEY .env', 'grep -rn event.key certs/server.key', 'grep .env .env', 'cat server.key', 'cat server.key && grep event.key a.js',
+    // A file of patterns, and a file where the pattern would stand.
+    'grep -f .env a.js', 'grep -rnf .env src', 'grep --file=.env x', 'grep --fil=.env x', 'grep --file .env x', 'grep -e x .env', 'grep -ex .env',
+    'grep -rne x .env', 'grep --reg=x .env', 'rg --files .env', 'rg -e x -re .env', 'grep -A 3 x .env', 'grep -- x .env', 'git grep x -- .env',
+    'grep --include=.env -r x .',
+    // What it finds goes on to something that opens or runs it.
+    'grep -o ".env" README.md | xargs cat', 'grep -o "cat .env" a.md | sh', 'grep -oh ".env" a.md | while read f; do cat $f; done',
+    'cat $(grep -o ".env" a.md)', 'grep -o "cat .env" a.md | sed e', 'grep -h ".env" a.md > list.txt', 'rg --pre cat .env src', 'git grep -Ocat .env',
+    'find . -name x -exec grep .env {} +',
+  ]) {
+    assert.equal(guard.commandRisk(command, { cwd, shell: 'bash' }), guard.SECRETS, command);
+  }
+  for (const command of ['Select-String KEY .env', 'Select-String -Pattern x -Path .env', 'Select-String ".env" a.md | Select-Object -ExpandProperty Line | Get-Item | Get-Content']) {
+    assert.equal(guard.commandRisk(command, { cwd, shell: 'powershell' }), guard.SECRETS, command);
+  }
+  // Judged without a shell, as a script's own lines are: as before.
+  assert.equal(guard.commandRisk('grep -rn "event.key" src'), guard.SECRETS);
+});

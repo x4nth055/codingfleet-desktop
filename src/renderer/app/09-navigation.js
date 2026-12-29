@@ -56,6 +56,7 @@ function newSession() {
   // The account's default model, as on the first start: not this computer's
   // copy of it, which the website can change behind its back.
   S.model = newSessionModel();
+  dropDraftPlan();
   S.panel.open = false;
   renderPanel();
   renderSidebar();
@@ -203,9 +204,10 @@ function fromHistory(sessionId, messages, compactions = []) {
     if (message.created_at) flushCompactions(message.created_at);
     const firstItem = items.length;
     if (message.role === 'user') {
-      const { text, refs } = splitReferences(message.text);
+      const asked = CF_PLAN.splitPlan(message.text);
+      const { text, refs } = splitReferences(asked.text);
       items.push({
-        type: 'user', text, at: message.created_at,
+        type: 'user', text, at: message.created_at, ...(asked.plan ? { plan: true } : {}),
         files: [...refs, ...(message.files || []).map((file) => ({
           // The preview is looked up when the card is drawn (imageCard), not kept here.
           name: file.filename || file.id, size: file.size, kind: file.kind, deleted: file.deleted,
@@ -788,6 +790,11 @@ function chooseModel(id) {
     S.init.state.sessions[S.current] = { ...local(S.current), model: id };
     cf.setSessionModel({ sessionId: S.current, model: id });
   }
+  // Plan mode keeps a model of its own, for the next plan too (08-plan.js).
+  if (planOf()) {
+    S.init.state.planModel = id;
+    cf.setState({ planModel: id });
+  }
   closeMenus();
   renderComposer();
   $('prompt').focus();
@@ -798,21 +805,14 @@ function openPermMenu() {
   const menu = $('permMenu');
   const list = $('permList');
   list.replaceChildren();
-  const options = [
-    ['ask', 'shield', 'Ask before changes', 'Reading the project folder runs at once, ls, grep and git diff included. Other commands and file changes wait for you.'],
-    ['auto', 'bolt', 'Auto-approve', 'Every tool call runs without asking. Use it only in folders you trust.'],
-  ];
-  for (const [value, iconName, name, sub] of options) {
-    const row = el('button', `menu-item${S.permission === value ? ' selected' : ''}`);
+  const current = modeOf();
+  for (const { id, icon: iconName, name, sub } of Object.values(MODES)) {
+    const row = el('button', `menu-item${current.id === id ? ' selected' : ''}`);
+    row.dataset.mode = id;
     const main = el('div', 'mi-main');
     main.append(el('div', 'mi-name', name), el('div', 'mi-sub', sub));
     row.append(icon(iconName), main);
-    row.addEventListener('click', () => {
-      S.permission = value;
-      cf.setState({ permissionMode: value });
-      closeMenus();
-      renderComposer();
-    });
+    row.addEventListener('click', () => chooseMode(id));
     list.append(row);
   }
   menu.hidden = false;

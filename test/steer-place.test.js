@@ -139,6 +139,7 @@ function navigation() {
   const source = fs.readFileSync(path.join(__dirname, '../src/renderer/app/09-navigation.js'), 'utf8');
   const context = {
     CF_STEER: steer,
+    CF_PLAN: require('../src/core/plan-mode'),
     S: {},
     document: { addEventListener: () => {} },
     splitReferences: (text) => ({ text: String(text || ''), refs: [] }),

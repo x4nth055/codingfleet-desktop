@@ -63,6 +63,8 @@ const S = {
   running: new Map(),       // session id -> { runId, started, turnStart, usage, ended, model, stopping, stamped, files }
   draftCwd: null,
   draftSandbox: false,      // a new session that runs in the cloud, not here
+  draftPlan: false,         // a new session that starts in plan mode (08-plan.js)
+  draftBuildModel: null,    // and the model it builds with afterwards
   collapsed: new Set(),     // folder groups the user folded away
   seenAnswer: new Map(),    // session id -> last_message_at shown in the transcript
   remoteBusy: new Set(),    // sessions with a turn going in another client
@@ -175,7 +177,8 @@ function sessionModel(session) {
 
 function applySessionModel() {
   const picked = S.current ? sessionModel(currentSession()) : null;
-  S.model = picked || newSessionModel();
+  // A new session in plan mode stays on the model it plans with.
+  if (S.current || !S.draftPlan) S.model = picked || newSessionModel();
   renderComposer();
 }
 
@@ -455,7 +458,7 @@ function notePrivateMode() {
 function applyDefaultModel() {
   const chosen = S.account && S.account.preferences.default_model;
   S.defaultModel = chosen || (S.account ? 'auto' : null);
-  if (!S.current && !S.sending) {
+  if (!S.current && !S.sending && !S.draftPlan) {
     S.model = newSessionModel();
     renderComposer();
   }

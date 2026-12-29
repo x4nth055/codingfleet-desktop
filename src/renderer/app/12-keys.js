@@ -25,6 +25,7 @@ function shortcutGroups() {
       ['Enter', 'Send, or steer the agent while it works'],
       ['Shift+Enter', 'New line'],
       ['@', 'Mention a file or folder of the project'],
+      [`${alt}P`, 'Turn plan mode on or off'],
       ['Ctrl+Shift+S', 'Screenshot a region into the message'],
       ['Esc', 'Close a menu, or cancel a voice recording'],
     ]],
@@ -125,6 +126,12 @@ function answerByKey(event) {
 function wireKeys() {
   document.addEventListener('keydown', (event) => {
     if (answerByKey(event)) return;
+    if (event.altKey && event.code === 'KeyP' && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+      if (!$('settings').hidden || document.querySelector('.confirm-overlay')) return;
+      event.preventDefault();
+      togglePlan();
+      return;
+    }
     if (!event.ctrlKey || event.altKey || event.metaKey) return;
     if (event.key === 'Tab' || event.key === 'PageDown' || event.key === 'PageUp') {
       if (!$('settings').hidden || document.querySelector('.confirm-overlay')) return;

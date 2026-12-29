@@ -42,6 +42,7 @@ const { Run } = require('../core/runner');
 const { Watches } = require('../core/watch');
 const { RecoveryStore } = require('../core/recovery-store');
 const { revertRun } = require('../core/undo');
+const { projectInstructions, isAgentsFile } = require('../core/project-instructions');
 const worktrees = require('../core/worktrees');
 
 // Development flags: --open=<session id>, --screenshot=<file.png>,
@@ -468,33 +469,6 @@ function settingsView() {
   };
 }
 
-// A project's own instructions for coding agents. AGENTS.md is the convention
-// several tools now share, so a repository that already has one works here
-// without being changed. It is read when the session starts; editing it later
-// applies to the next session, not this one.
-const AGENTS_FILES = ['AGENTS.md', 'agents.md', '.agents.md'];
-const MAX_AGENTS_BYTES = 32 * 1024;
-
-function projectInstructions(cwd) {
-  for (const name of AGENTS_FILES) {
-    const file = path.join(cwd, name);
-    let text;
-    try {
-      if (!fs.statSync(file).isFile()) continue;
-      text = fs.readFileSync(file, 'utf8');
-    } catch {
-      continue; // not there, or not readable
-    }
-    if (!text.trim()) return null;
-    const cut = text.length > MAX_AGENTS_BYTES;
-    return {
-      name,
-      text: cut ? `${text.slice(0, MAX_AGENTS_BYTES)}\n...[${name} is longer than 32k characters: cut here]` : text,
-    };
-  }
-  return null;
-}
-
 function systemMessage(cwd, memory, worktree = null) {
   const os = { win32: 'Windows', darwin: 'macOS', linux: 'Linux' }[process.platform] || process.platform;
   const shellNote = tools.SHELL.unix
@@ -525,6 +499,8 @@ function systemMessage(cwd, memory, worktree = null) {
       '',
       `The project ships its own instructions in ${project.name}. They come from the people who own this`,
       'code: follow them, and prefer them over your own habits wherever the two differ.',
+      ...(/(CLAUDE|GEMINI)\.md$/.test(project.name)
+        ? ['A path written as @path in them names another file of the project: read it when it matters to the task.'] : []),
       '',
       `--- ${project.name} ---`,
       project.text.trim(),
@@ -1142,12 +1118,13 @@ function logRunEvent(sessionId, event, data) {
   else if (event === 'client.finished') log.info(`session ${sessionId} run finished: ${data.reason}`);
 }
 
-function makeRun(sessionId, localTools, recovery) {
+function makeRun(sessionId, localTools, recovery, { plan = Boolean(recovery?.plan) } = {}) {
   const local = state.sessions[sessionId] || {};
   return new Run({
     sessionId,
     cwd: recovery?.cwd || local.cwd,
     recovery,
+    plan,
     journal: journalFor(sessionId),
     localTools,
     clientHandlers: handlersFor(sessionId),
@@ -1836,6 +1813,7 @@ function registerIpc() {
     state.sessions[copy.id] = {
       cwd: local.cwd || null, model: local.model, label: copy.title || local.label || '', createdAt: Date.now(),
       ...(local.folder ? { folder: local.folder } : {}),
+      ...(local.plan ? { plan: true, buildModel: local.buildModel } : {}),
     };
     saveState();
     return copy;
@@ -1943,7 +1921,7 @@ function registerIpc() {
   });
 
   handle('state:set', (patch) => {
-    for (const key of ['model', 'permissionMode', 'lastCwd', 'notifications', 'keepAwake', 'autoUpdate', 'browser']) {
+    for (const key of ['model', 'permissionMode', 'lastCwd', 'notifications', 'keepAwake', 'autoUpdate', 'browser', 'planModel']) {
       if (patch && key in patch) state[key] = patch[key];
     }
     // The sandbox spec new cloud sessions use: an id, or null for the account's default.
@@ -2242,6 +2220,21 @@ function registerIpc() {
     return true;
   });
 
+  // Plan mode of a session: on or off, the model it goes on with, and the one
+  // it goes back to when the plan is carried out.
+  handle('session:setPlan', ({ sessionId, plan, model, buildModel } = {}) => {
+    const id = sessionIdOf(sessionId);
+    if (!id) return false;
+    const { plan: _plan, buildModel: _buildModel, ...local } = state.sessions[id] || {};
+    state.sessions[id] = {
+      ...local,
+      ...(typeof model === 'string' && model ? { model } : {}),
+      ...(plan === true ? { plan: true, ...(typeof buildModel === 'string' ? { buildModel } : {}) } : {}),
+    };
+    saveState();
+    return true;
+  });
+
   handle('session:setFolder', ({ sessionId, cwd } = {}) => {
     const id = sessionIdOf(sessionId);
     if (!id) throw new Error('No such session.');
@@ -2261,7 +2254,7 @@ function registerIpc() {
     return true;
   });
 
-  handle('run:start', async ({ sessionId, message, model, executor, files, limitFallback }) => {
+  handle('run:start', async ({ sessionId, message, model, executor, files, limitFallback, plan }) => {
     if (runs.has(sessionId)) throw new Error('This session already has a run going.');
     if (recoveryStore.active(sessionId)) throw new Error('Recover the previous run in this session before starting another.');
     // The user just wrote: approvals in this run wait the full time again.
@@ -2305,11 +2298,13 @@ function registerIpc() {
       theme: themeOf(state.theme),
       state,
       mcp,
-      folder: local.cwd ? { agentsMd: Boolean(projectInstructions(local.cwd)), git: fs.existsSync(path.join(local.cwd, '.git')) } : null,
+      folder: local.cwd ? { agentsMd: isAgentsFile(projectInstructions(local.cwd)?.name), git: fs.existsSync(path.join(local.cwd, '.git')) } : null,
       terminals: terminals ? terminals.list().length : 0,
     });
-    recoveryStore.start(sessionId, local.cwd);
-    runInBackground(sessionId, makeRun(sessionId, localTools), body);
+    // A run that only plans: its message says so (core/plan-mode.js), and it cannot write files.
+    const planning = plan === true;
+    recoveryStore.start(sessionId, local.cwd, { plan: planning });
+    runInBackground(sessionId, makeRun(sessionId, localTools, null, { plan: planning }), body);
     return true;
   });
 

@@ -37,6 +37,7 @@ contextBridge.exposeInMainWorld('cf', {
   createSession: call('session:create'),
   setFolder: call('session:setFolder'),
   setSessionModel: call('session:setModel'),
+  setSessionPlan: call('session:setPlan'),
   setState: call('state:set'),
   compactSession: call('api:compactSession'),
   billing: call('billing:get'),

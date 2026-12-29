@@ -292,6 +292,7 @@ function renderItem(item) {
         const when = stamp(item.at, 'user');
         // Sent from a linked phone (12-phones.js): the line says which.
         if (item.from) when.textContent = `${when.textContent} · From ${item.from}`;
+        if (item.plan) when.textContent = `${when.textContent} · Plan`;
         wrap.append(when);
       }
       // Sent while a run worked: drawn where the answer had got to, and not a
