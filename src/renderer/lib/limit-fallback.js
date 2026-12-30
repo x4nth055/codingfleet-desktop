@@ -8,9 +8,9 @@
 (function (root) {
   const DEFAULT_ORDER = ['quota', 'credits', 'free'];
   const STEPS = {
-    quota: { title: 'Weekly credits', desc: 'A premium model, paid from your weekly credits', says: 'your weekly credits', use: 'Use weekly credits' },
-    credits: { title: 'Permanent credits', desc: 'A premium model, paid from your permanent credits', says: 'your permanent credits', use: 'Use permanent credits' },
-    free: { title: 'Free models', desc: 'A free model, no credits', says: 'a free model', use: 'Use a free model' },
+    quota: { title: 'Weekly credits', desc: 'Keeps your model, paid from your weekly credits', says: 'your weekly credits', use: 'Use weekly credits' },
+    credits: { title: 'Permanent credits', desc: 'Keeps your model, paid from your permanent credits', says: 'your permanent credits', use: 'Use permanent credits' },
+    free: { title: 'Free models', desc: 'Switches to a free model, no credits', says: 'a free model', use: 'Use a free model' },
   };
 
   // The account's order, or null from a server that does not have the setting.

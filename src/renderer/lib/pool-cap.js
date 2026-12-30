@@ -1,8 +1,8 @@
 'use strict';
 // The strip above the composer for the 5-hour limit on Unlimited models. A run
-// the limit moved to another model ends with a `notice` whose code is
-// `pool_cap`; the strip shows it until `resets_at`, when Unlimited models are
-// back. No DOM and no state, so the tests can require it.
+// past the limit ends with a `notice` whose code is `pool_cap`: credits paid for
+// its model, or a free model answered (`uses`). The strip shows it until
+// `resets_at`, when Unlimited models are back. No DOM and no state, so the tests can require it.
 (function (root) {
   const WINDOW_MS = 5 * 60 * 60 * 1000;
   // The server ends its message with when the models come back. That is true
@@ -20,15 +20,20 @@
     return {
       message: String(notice.message).replace(SERVER_RESET, ''),
       upgrade: Boolean(notice.upgrade),
+      uses: notice.uses || null,
       until,
     };
   }
 
   // Shown until it resets, unless the user closed it for this window. A later
-  // window (a later reset) shows again.
-  function capVisible(cap, dismissedUntil, now = Date.now()) {
+  // window (a later reset) shows again, and so does a move to another payer
+  // (the weekly credits ran out, so permanent credits pay). `dismissed` is
+  // { until, uses }, or only the time from a version before 1.5.5.
+  function capVisible(cap, dismissed, now = Date.now()) {
     if (!cap || !(Number(cap.until) > now)) return false;
-    return !(Number(dismissedUntil) >= cap.until - 60000);
+    const closed = dismissed && typeof dismissed === 'object' ? dismissed : { until: dismissed, uses: cap.uses };
+    if ((closed.uses || null) !== (cap.uses || null)) return true;
+    return !(Number(closed.until) >= cap.until - 60000);
   }
 
   // Same rounding as the server: 90 minutes is "1.5 hours", not "1 hour".

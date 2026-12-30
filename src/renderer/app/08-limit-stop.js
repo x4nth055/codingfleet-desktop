@@ -307,7 +307,7 @@ function limitLadder(pane) {
   if (!order) return box; // a server without the setting
   const save = (next, focus) => saveLimitOrder(pane, order, next, focus);
   box.append(el('div', 'pane-section', 'When the 5-hour limit is reached'),
-    el('p', 'usage-note limit-ladder-intro', 'A message on a standard model goes on with the first of these that is available.'));
+    el('p', 'usage-note limit-ladder-intro', 'A message on a standard model goes on with the first of these that is available. Credits keep the model you picked.'));
   const list = el('div', 'limit-steps');
   let dragged = null;
   for (const row of CF_LIMIT.rows(order)) {

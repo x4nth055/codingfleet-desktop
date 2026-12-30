@@ -53,7 +53,7 @@ function renderUsagePane() {
     const fill = el('span');
     fill.style.width = `${view.percent}%`;
     bar.append(fill);
-    row.append(head, bar, el('div', 'usage-quiet-note', 'Only for standard (unlimited) models.'));
+    row.append(head, bar, el('div', 'usage-quiet-note', 'Only for standard (unlimited) models. Messages paid with credits do not count.'));
     pane.append(row, limitLadder(pane));
     applyStatus(pane);
   }

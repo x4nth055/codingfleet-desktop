@@ -370,8 +370,9 @@ async function boot() {
       code: 'pool_cap',
       upgrade: S.init.shotPoolCap !== 'top',
       resets_at: new Date(Date.now() + 150 * 60000).toISOString(),
-      message: "You reached your Unlimited plan's 5-hour limit on unlimited models, so this answer "
-        + 'came from Claude Sonnet 5.5 and used your weekly quota.',
+      uses: 'quota',
+      message: "You reached your Unlimited plan's 5-hour limit on unlimited models, so Claude Haiku 5.5 High "
+        + 'continues with your weekly credits.',
     }));
   }
   if (S.init.shotMenu === 'trialcap' || S.init.shotMenu === 'trialcap-confirm') {

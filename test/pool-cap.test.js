@@ -6,8 +6,8 @@ const test = require('node:test');
 const cap = require('../src/renderer/lib/pool-cap');
 
 const NOW = Date.parse('2026-10-05T12:00:00Z');
-const MESSAGE = "You reached your Unlimited plan's 5-hour limit on unlimited models, so this answer "
-  + 'came from Claude Sonnet 5.5 and used your weekly quota. Unlimited models are back in about 2.5 hours.';
+const MESSAGE = "You reached your Unlimited plan's 5-hour limit on unlimited models, so Claude Haiku 5.5 High "
+  + 'continues with your weekly credits. Unlimited models are back in about 2.5 hours.';
 
 function notice(extra = {}) {
   return { message: MESSAGE, code: 'pool_cap', upgrade: true, resets_at: '2026-10-05T14:30:00+00:00', ...extra };
@@ -25,7 +25,7 @@ test('only a pool_cap notice starts the strip', () => {
 test('the server reset time is cut, and said again live', () => {
   const strip = cap.capFromNotice(notice(), NOW);
   assert.ok(!strip.message.includes('back in'));
-  assert.ok(strip.message.endsWith('used your weekly quota.'));
+  assert.ok(strip.message.endsWith('continues with your weekly credits.'));
   assert.ok(cap.capText(strip, NOW).endsWith('Unlimited models are back in about 2.5 hours.'));
   // An hour later the strip says so, not what the run said.
   assert.ok(cap.capText(strip, NOW + 3600e3).endsWith('back in about 1.5 hours.'));
@@ -38,6 +38,16 @@ test('the strip hides at the reset and after a close, but a later window shows a
   assert.equal(cap.capVisible(strip, strip.until, NOW), false);
   const later = cap.capFromNotice(notice({ resets_at: '2026-10-05T20:00:00+00:00' }), NOW);
   assert.equal(cap.capVisible(later, strip.until, NOW), true);
+});
+
+test('a closed strip shows again when another balance starts to pay', () => {
+  const weekly = cap.capFromNotice(notice({ uses: 'quota' }), NOW);
+  const permanent = cap.capFromNotice(notice({ uses: 'credits' }), NOW);
+  const closed = { until: weekly.until, uses: weekly.uses };
+  assert.equal(cap.capVisible(weekly, closed, NOW), false);
+  assert.equal(cap.capVisible(permanent, closed, NOW), true);
+  // Closed in a version that stored only the time.
+  assert.equal(cap.capVisible(permanent, permanent.until, NOW), false);
 });
 
 test('a notice whose window is already over starts nothing', () => {

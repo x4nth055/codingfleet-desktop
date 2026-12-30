@@ -960,8 +960,8 @@ function hideBanner() {
 }
 
 // ── 5-hour limit strip ─────────────────────────────────────────────────────
-// Past the 5-hour limit on Unlimited models, a run goes to another model and
-// its notice says so. The limit is the account's, not a session's, so the strip
+// Past the 5-hour limit on Unlimited models, credits pay for a run's model or a
+// free model answers it, and its notice says so. The limit is the account's, not a session's, so the strip
 // is one for the window and stays until the models are back, restarts included.
 const POOL_CAP_KEY = 'cf.poolCap';
 const POOL_CAP_DISMISSED_KEY = 'cf.poolCapDismissed';
@@ -1016,7 +1016,7 @@ function renderPoolCap(preview = null) {
   close.innerHTML = ICON.x;
   close.addEventListener('click', () => {
     if (preview) { strip.hidden = true; return; }
-    writePoolCap(POOL_CAP_DISMISSED_KEY, cap.until);
+    writePoolCap(POOL_CAP_DISMISSED_KEY, { until: cap.until, uses: cap.uses });
     renderPoolCap();
   });
   strip.append(close);
