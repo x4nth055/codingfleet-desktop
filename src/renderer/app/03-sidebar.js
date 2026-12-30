@@ -793,6 +793,18 @@ function renderQuota(credits) {
   if (credits.quota_remaining != null && hasAllowance) {
     pop.append(line('You can spend', fmtNum(credits.quota_remaining), 'total'));
   }
+  // The 5-hour standard limit, as Settings > Usage shows it; only plans that have it.
+  const limit = CF_USAGE_WINDOW.windowView(credits.standard_window);
+  if (limit) {
+    const bar = el('div', `usage-quiet-bar${limit.level ? ` ${limit.level}` : ''}`);
+    const fill = el('span');
+    fill.style.width = `${limit.percent}%`;
+    bar.append(fill);
+    const block = el('div', 'qp-limit');
+    block.append(line(`${limit.hours}-hour standard limit`, limit.used), bar);
+    if (limit.when) block.append(el('div', 'qp-when', limit.when[0].toUpperCase() + limit.when.slice(1)));
+    pop.append(block);
+  }
   pop.append(el('div', 'qp-note', hasAllowance
     ? 'Runs use the weekly allowance first, then credits. The allowance resets every Monday.'
     : 'Runs use your credits.'));

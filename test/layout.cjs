@@ -15,7 +15,9 @@ app.whenReady().then(async () => {
     await win.webContents.executeJavaScript(`
       $('settings').hidden = true;
       S.settings.hasKey = true;
-      S.credits = { plan: { name: 'Ultimate Max' }, weekly_total: 100, weekly_remaining: 0, credits: 10774,
+      S.credits = { plan: { name: 'Ultimate Max' }, weekly_total: 100, weekly_remaining: 0, credits: 10774, quota_remaining: 10774,
+        standard_window: { window_hours: 5, percent_used: 78, limit_reached: false, back_under_limit_at: null,
+          clears_at: new Date(Date.now() + 4 * 3600000).toISOString() },
         account: { username: 'a-rather-long-username-for-the-sidebar', email: 'someone@example.com' } };
       S.current = 'layout';
       S.sessions = [{ id: 'layout', title: 'Long agent task', executor: 'client', created_at: new Date().toISOString(), context: { tokens: 279100, limit: 800000 } }];
@@ -95,6 +97,18 @@ app.whenReady().then(async () => {
             if (row.scrollWidth > row.clientWidth + 1) errors.push(row.textContent + ' is cut off');
             const value = row.querySelector('strong');
             if (value.getClientRects().length !== 1) errors.push(value.textContent + ' breaks in two');
+          }
+          // The 5-hour limit, on one line (Hacker's wide font takes two), over a bar filled to the share in use.
+          const limit = pop.querySelector('.qp-limit');
+          if (!limit) errors.push('the 5-hour limit is missing');
+          else {
+            const row = limit.querySelector('.qp-row');
+            if (row.textContent !== '5-hour standard limit78% used') errors.push('the 5-hour limit says ' + row.textContent);
+            if (${theme !== 'hacker'} && row.getBoundingClientRect().height > 24) errors.push('the 5-hour limit wraps');
+            const bar = limit.querySelector('.usage-quiet-bar');
+            const share = rect(bar.firstChild).width / rect(bar).width;
+            if (!bar.classList.contains('warn') || Math.abs(share - .78) > .02) errors.push('the 5-hour bar is ' + share);
+            if (!/^Clears by /.test(limit.querySelector('.qp-when').textContent)) errors.push('no time for the 5-hour limit');
           }
           const buttons = [...pop.querySelectorAll('.account-actions .btn')];
           const actions = rect(pop.querySelector('.account-actions'));

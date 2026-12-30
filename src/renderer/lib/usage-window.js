@@ -15,7 +15,7 @@
       : `${at.toLocaleDateString([], { weekday: 'short' })} ${time}`;
   }
 
-  // standard_window -> what the Usage tab draws, or null on plans without it.
+  // standard_window -> what the Usage tab and the plan panel draw, or null on plans without it.
   // state: '' (fine), 'warn' (80% or more) or 'reached'.
   function windowView(win, now = Date.now()) {
     if (!win || typeof win !== 'object') return null;
@@ -24,17 +24,19 @@
     const reached = Boolean(win.limit_reached);
     const back = Date.parse(win.back_under_limit_at);
     const clears = Date.parse(win.clears_at);
-    let line;
-    if (reached && Number.isFinite(back) && back > now) line = `${percent}% used · back at ${clock(back, now)}`;
-    else if (Number.isFinite(clears) && clears > now) line = `${percent}% used · clears by ${clock(clears, now)}`;
-    else line = `${percent}% used`;
+    let when = '';
+    if (reached && Number.isFinite(back) && back > now) when = `back at ${clock(back, now)}`;
+    else if (Number.isFinite(clears) && clears > now) when = `clears by ${clock(clears, now)}`;
+    const used = `${percent}% used`;
     return {
       percent,
       hours,
       state: reached ? 'reached' : (percent >= WARN_PERCENT ? 'warn' : ''),
       // The bar: orange above 70%, red above 90%.
       level: percent > 90 ? 'high' : (percent > 70 ? 'warn' : ''),
-      line,
+      used,
+      when,
+      line: when ? `${used} · ${when}` : used,
     };
   }
 

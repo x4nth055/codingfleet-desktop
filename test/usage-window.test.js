@@ -22,6 +22,8 @@ test('below 80% it is fine and says when it clears', () => {
   assert.equal(view.percent, 42);
   assert.equal(view.state, '');
   assert.match(view.line, /^42% used · clears by /);
+  assert.equal(view.used, '42% used');
+  assert.match(view.when, /^clears by /);
 });
 
 test('from 80% it warns, at the limit it says when models are back', () => {
@@ -43,6 +45,7 @@ test('the bar is orange above 70% and red above 90%', () => {
 test('nothing in the window', () => {
   const view = usage.windowView(win({ percent_used: 0, clears_at: null }), NOW);
   assert.equal(view.line, '0% used');
+  assert.equal(view.when, '');
 });
 
 test('a time that has passed is not shown', () => {
