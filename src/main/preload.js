@@ -12,6 +12,7 @@ contextBridge.exposeInMainWorld('cf', {
   signIn: call('auth:signIn'),
   cancelSignIn: call('auth:cancel'),
   credits: call('api:credits'),
+  costEstimate: call('api:costEstimate'),
   models: call('api:models'),
   sessions: call('api:sessions'),
   messages: call('api:messages'),

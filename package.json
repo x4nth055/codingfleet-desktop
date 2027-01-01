@@ -24,6 +24,8 @@
     "test:files": "electron test/file-links.cjs",
     "test:memory": "electron test/session-memory.cjs",
     "test:limit-stop": "electron test/limit-stop.cjs",
+    "test:cost-warning": "electron test/cost-warning.cjs",
+    "test:economy-prefs": "electron test/economy-prefs.cjs",
     "test:plan-mode": "electron test/plan-mode.cjs",
     "test:project-memory": "electron test/project-memory-prefs.cjs",
     "test:image-gate": "electron test/image-gate.cjs",

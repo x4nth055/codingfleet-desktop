@@ -92,11 +92,20 @@
 @keyframes feedback-pop { from { transform: scale(.6); opacity: 0; } }
 
 /* What a run will cost, and the cheaper models offered instead. */
-.cost-modal { max-width: 460px; padding: 20px 22px 16px; }
+.cost-modal { max-width: 600px; padding: 20px 22px 16px; }
 .cost-lead { margin: 0 0 8px; font-size: 12.5px; font-weight: 600; }
 .cost-options { display: flex; flex-direction: column; gap: 4px; margin-bottom: 16px; }
 .cost-option { border: 1px solid var(--line); border-radius: 9px; }
 .cost-option:hover { border-color: var(--line-3); background: var(--hover); }
+.cost-option.included { border-color: var(--accent); }
+.cost-quota { margin: 0 0 14px; font-size: 13px; }
+.cost-share strong { font-size: 16px; color: #d97706; }
+.cost-bar { display: flex; height: 8px; margin: 7px 0 5px; overflow: hidden; border-radius: 999px; background: var(--line); }
+.cost-bar i { display: block; height: 100%; }
+.cost-bar .used { background: var(--muted); opacity: .55; }
+.cost-bar .low { background: #f59e0b; }
+.cost-bar .high { background: repeating-linear-gradient(135deg, #f59e0b 0 4px, rgba(245, 158, 11, .4) 4px 8px); }
+.cost-left { color: var(--muted); font-size: 12px; }
 .btn.danger-solid { background: var(--red); border-color: transparent; color: #fff; }
 .btn.danger-solid:hover { filter: brightness(1.08); }
 .icon-button.danger:hover { color: var(--red); }

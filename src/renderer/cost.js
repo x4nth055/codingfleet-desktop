@@ -2,23 +2,24 @@
 // What a run will cost, as arithmetic with no state and no DOM, so it can be
 // tested on its own. The window loads this before app.js; the tests require it.
 //
-// It is an estimate, not a quote. An agentic run makes several model calls,
-// each re-sending the conversation, and how many depends on the work.
+// It is an estimate, not a quote. The size of a run comes from the server, which
+// reads it off the account's own last messages (GET /v1/cost_estimate): a range
+// in billed tokens. This file prices it on the picked model and on the ones the
+// warning offers. The web chat does the same in its chat-cost.js.
 (function (root) {
-  const WARN_CREDITS = 100;       // above this, the app asks before spending
-  const ASSUMED_STEPS = 5;        // model calls in a run that uses a few tools
-  const ASSUMED_OUTPUT = 1200;    // tokens the model writes per step
+  const WARN_CREDITS = 100;       // when the high end reaches this, the app asks before spending
   const TOKENS_PER_CREDIT_UNIT = 20000;
+  const MAX_CREDITS = 5000;       // one message is never billed more
 
   /**
-   * The model's published price, applied to a guess at the run's size.
+   * A run of this size at a model's price.
+   * @param {{low: number, typical: number, high: number}} size billed tokens
    * @param {number} rate credits per 20k tokens (0 for free or plan-covered)
    */
-  function fromModelPrice({ rate, contextTokens = 0, promptText = '', steps = ASSUMED_STEPS }) {
-    if (!rate) return { credits: 0, basis: 'free' };
-    const promptTokens = Math.ceil(String(promptText || '').length / 4);
-    const perStep = contextTokens + promptTokens + ASSUMED_OUTPUT;
-    return { credits: ((perStep * steps) / TOKENS_PER_CREDIT_UNIT) * rate, basis: 'model' };
+  function priceOf(size, rate) {
+    const at = (tokens) => (rate
+      ? Math.min(Math.max((tokens / TOKENS_PER_CREDIT_UNIT) * rate, rate >= 1 ? 1 : rate), MAX_CREDITS) : 0);
+    return { low: at(size.low), typical: at(size.typical), high: at(size.high) };
   }
 
   /**
@@ -35,47 +36,38 @@
     return { credits: avgCredits * growth, basis: 'history', runs: used.length };
   }
 
-  // A suggestion has to be worth acting on. Ranking by intelligence alone just
-  // returns the next variant down of the same family -- nearly as clever and
-  // nearly as dear, which is no help to anyone. So a candidate must first save
-  // real money, and only then compete on how capable it is.
-  const MAX_COST_FRACTION = 0.5;  // at most half the price of the chosen model
-  const MAX_IQ_DROP = 12;         // and no further than this below it (index is 0-100)
+  // The paid model offered beside the included one has to be worth a click: at
+  // most half the price, and as close as possible to the picked one.
+  const MAX_COST_FRACTION = 0.5;
+  const MAX_IQ_DROP = 12;         // points below the picked model (index is 0-100)
 
-  const iqOf = (m) => m.intelligence_index || 0;
+  const iqOf = (m) => (m && m.intelligence_index) || 0;
 
   /**
-   * Two models worth switching to: the cheapest one that is still nearly as
-   * capable, and the most capable of the ones that are much cheaper. They are
-   * usually different models, which is the point -- one is the bargain, the
-   * other is the safe step down.
-   *
-   * A model the plan covers counts as free, so it wins on price outright.
-   * @param {Function} rateOf model -> credits per 20k tokens
+   * The two models the warning offers.
+   *   included  the most intelligent one the plan includes (on a plan without
+   *             included models: of the same models, which are the cheapest)
+   *   paid      a much cheaper model that costs credits and is more intelligent
+   *             than that one: the cheapest of those close to the picked model,
+   *             or the most intelligent when none is close
+   * @param {Function} rateOf model -> credits per 20k tokens, 0 when covered
+   * @param {Function} [fits] model -> whether it can do this run
    */
-  function rankAlternatives(models, current, rateOf, limit = 2) {
+  function pickAlternatives(models, current, rateOf, fits = () => true) {
     const rate = rateOf(current);
-    if (!rate) return [];
-
-    // Anything that does not cut the bill meaningfully is not a suggestion.
-    const muchCheaper = (models || []).filter((m) => m.id !== current.id && iqOf(m) > 0
-      && rateOf(m) <= rate * MAX_COST_FRACTION);
-    if (!muchCheaper.length) return [];
-
-    // Prefer the ones that stay close in capability; if the chosen model is in
-    // a class of its own, fall back to the best of what is much cheaper.
-    const nearlyAsSmart = muchCheaper.filter((m) => iqOf(m) >= iqOf(current) - MAX_IQ_DROP);
-    const pool = nearlyAsSmart.length ? nearlyAsSmart : muchCheaper;
-
-    const cheapestFirst = [...pool].sort((a, b) => (rateOf(a) - rateOf(b)) || (iqOf(b) - iqOf(a)));
-    const smartestFirst = [...pool].sort((a, b) => (iqOf(b) - iqOf(a)) || (rateOf(a) - rateOf(b)));
-
-    const picks = [];
-    for (const model of [cheapestFirst[0], smartestFirst[0], ...cheapestFirst]) {
-      if (model && !picks.some((p) => p.id === model.id)) picks.push(model);
-      if (picks.length >= limit) break;
-    }
-    return picks;
+    if (!rate) return { included: null, paid: null };
+    const price = (m) => m.credits_per_20k_tokens || 0;
+    const pool = (models || []).filter((m) => m.id !== current.id && iqOf(m) > 0
+      && rateOf(m) <= rate * MAX_COST_FRACTION && fits(m));
+    // Efforts of one model can share a score: then the higher effort.
+    const included = pool.filter((m) => m.unlimited)
+      .sort((a, b) => (iqOf(b) - iqOf(a)) || (price(b) - price(a)))[0] || null;
+    const better = pool.filter((m) => !m.unlimited && rateOf(m) > 0 && iqOf(m) > iqOf(included));
+    const close = better.filter((m) => iqOf(m) >= iqOf(current) - MAX_IQ_DROP);
+    const paid = close.length
+      ? close.sort((a, b) => (rateOf(a) - rateOf(b)) || (iqOf(b) - iqOf(a)))[0]
+      : better.sort((a, b) => (iqOf(b) - iqOf(a)) || (rateOf(a) - rateOf(b)))[0] || null;
+    return { included, paid };
   }
 
   // ── Token accounting ────────────────────────────────────────────────────
@@ -118,9 +110,28 @@
   // Credits are shown to a person, not billed from here: keep them readable.
   const round = (n) => (n >= 10 ? Math.round(n) : Math.round(n * 10) / 10);
 
+  const fmt = (n) => Number(n).toLocaleString('en-US');
+
+  /** "40–190", or one number when both ends round to it. */
+  function range(credits) {
+    const high = round(credits.high);
+    const low = high >= 10 && credits.low >= 1 ? Math.round(credits.low) : round(credits.low);
+    if (high < 1) return '<1';
+    return low === high ? fmt(high) : `${low < 1 ? '<1' : fmt(low)}–${fmt(high)}`;
+  }
+
+  /** "3–16%" of `whole`. */
+  function percent(credits, whole) {
+    const low = Math.round((credits.low / whole) * 100);
+    const high = Math.round((credits.high / whole) * 100);
+    if (high < 1) return 'less than 1%';
+    if (low < 1) return `up to ${high}%`;
+    return low === high ? `${high}%` : `${low}–${high}%`;
+  }
+
   const api = {
-    WARN_CREDITS, ASSUMED_STEPS, ASSUMED_OUTPUT, MAX_COST_FRACTION, MAX_IQ_DROP,
-    fromModelPrice, fromHistory, rankAlternatives, round, cacheApart, promptParts,
+    WARN_CREDITS, MAX_COST_FRACTION, MAX_IQ_DROP,
+    priceOf, fromHistory, pickAlternatives, range, percent, round, cacheApart, promptParts,
   };
   root.CF_COST = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

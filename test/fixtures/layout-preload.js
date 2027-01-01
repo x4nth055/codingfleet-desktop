@@ -42,6 +42,7 @@ const memoryView = () => {
 };
 
 contextBridge.exposeInMainWorld('cf', {
+  setSessionModel: async () => ({ ok: true }),
   memory: async () => ({ ok: true, data: memoryView() }),
   setMemory: async (patch) => {
     memoryCalls.push(patch);

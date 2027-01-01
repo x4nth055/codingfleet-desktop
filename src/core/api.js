@@ -268,6 +268,10 @@ module.exports = {
   },
   pollDeviceAuth: (deviceCode) => unauthenticated('POST', '/auth/device/token', { device_code: deviceCode }),
   credits: () => request('GET', '/credits'),
+  // What the next run is likely to use, from the account's own earlier messages.
+  costEstimate: ({ session, model, promptChars } = {}) => request('GET',
+    `/cost_estimate?${new URLSearchParams({ session: session || '', model: model || '', prompt_chars: String(promptChars || 0) })}`,
+    undefined, undefined, 10000),
   crashReport: (report) => request('POST', '/diagnostics/crash', report, undefined, 30000),
   // What the user typed into the feedback box, for the CodingFleet team.
   sendFeedback: (body) => request('POST', '/feedback', body, undefined, 30000),

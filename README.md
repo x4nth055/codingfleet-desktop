@@ -316,8 +316,9 @@ is there and not empty is used, and the conversation says which: `AGENTS.md`, `A
 
 ## What a run costs
 
-The estimate next to Send comes from what earlier runs cost. Above 100 credits, the app asks
-first and suggests cheaper models.
+The estimate next to Send is a range, worked out from your own earlier messages. When it can pass
+100 credits, the app shows how much of your weekly quota that is, and asks first. It offers the
+best model that your plan includes, and a cheaper paid one.
 
 ---
 

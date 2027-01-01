@@ -1748,6 +1748,7 @@ function registerIpc() {
   handle('clipboard:writeImage', (url) => copying.writeImage(url));
 
   handle('api:credits', () => api.credits());
+  handle('api:costEstimate', (about) => api.costEstimate(about));
   handle('api:models', () => api.models({ include: 'provider,family' }));
   handle('api:sessions', () => api.listSessions(100));
   handle('api:messages', (sessionId) => api.messages(sessionId));

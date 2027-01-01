@@ -456,7 +456,9 @@ function notePrivateMode() {
 }
 
 function applyDefaultModel() {
-  const chosen = S.account && S.account.preferences.default_model;
+  // Economy mode starts a new session on a model the plan includes.
+  const prefs = S.account && S.account.preferences;
+  const chosen = prefs && (prefs.economy_start_model || prefs.default_model);
   S.defaultModel = chosen || (S.account ? 'auto' : null);
   if (!S.current && !S.sending && !S.draftPlan) {
     S.model = newSessionModel();

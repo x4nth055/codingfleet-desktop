@@ -135,17 +135,15 @@ function insertIntoPrompt(text) {
 }
 
 // ── What a run will cost ───────────────────────────────────────────────────
-// An estimate, not a quote. An agentic run makes several model calls, each
-// re-sending the conversation, and nobody knows in advance how many. Two ways
-// to guess, best first:
-//   history  what this session's earlier runs on this model actually cost,
-//            scaled by how much the conversation has grown since
-//   model    the model's published price times an assumed number of steps
-// Above WARN_CREDITS the composer stops and offers cheaper models instead.
-// The arithmetic lives in cost.js, which has no state and its own tests.
+// An estimate, not a quote. The server sizes the run from the account's own last
+// messages (GET /v1/cost_estimate), and cost.js, which has no state and its own
+// tests, prices that size on a model. On Auto the server picks per message, so
+// there the session's own earlier runs are the only guide.
+// When the high end reaches WARN_CREDITS the composer stops and offers an
+// included model first.
 // Kept behind COST: 09-navigation.js has its own fromHistory, for transcripts.
 const COST = window.CF_COST;
-const { WARN_CREDITS, ASSUMED_STEPS } = COST;
+const { WARN_CREDITS } = COST;
 const roundCredits = COST.round;
 
 // What a model costs here: nothing when the plan covers it or it is free.
@@ -175,29 +173,62 @@ function historyEstimate(sessionId, modelId, contextNow) {
   return COST.fromHistory(past, contextNow);
 }
 
-/** @returns {{known: boolean, credits?: number, basis?: string, model?: object}} */
-function estimateRun({ sessionId, modelId, promptText }) {
-  // "Auto" is the server's choice, made per message, so there is no price list
-  // to read. What this session has already cost is the one honest guide.
+const RUN_SIZE_PAUSE = 600;    // ms without a key before the size is asked again
+const RUN_SIZE_WAIT = 2500;    // ms a message waits for its estimate, at most
+// The server's last answer, and what it was asked about.
+const runSize = { key: '', answer: null, asking: null, timer: 0 };
+
+// The prompt counts by its order of size, so a new letter asks nothing. The
+// session's context changes with every run, so a finished run asks again.
+function runSizeQuestion({ sessionId, modelId, promptText }) {
+  return JSON.stringify([sessionId || '', modelId, Math.round(Math.log2(String(promptText || '').length + 1)),
+    contextTokensOf(sessionId)]);
+}
+
+/** The size of this run, or null when the server does not say. */
+function loadRunSize(about) {
+  const key = runSizeQuestion(about);
+  if (runSize.answer && runSize.key === key) return Promise.resolve(runSize.answer);
+  if (runSize.asking && runSize.asking.key === key) return runSize.asking.promise;
+  const promise = call(cf.costEstimate, {
+    session: about.sessionId || '', model: about.modelId, promptChars: String(about.promptText || '').length,
+  }).catch(() => null).then((answer) => {
+    if (runSize.asking && runSize.asking.key === key) runSize.asking = null;
+    if (!answer || !answer.billed_tokens) return null;
+    runSize.key = key;
+    runSize.answer = answer;
+    return answer;
+  });
+  runSize.asking = { key, promise };
+  return promise;
+}
+
+/** @returns {{known: boolean, credits?: {low, typical, high}, basis?: string, model?: object, answer?: object}} */
+function estimateRun({ sessionId, modelId }, answer = runSize.answer) {
   if (!modelId || modelId === 'auto') {
     const past = historyEstimate(sessionId, null, contextTokensOf(sessionId));
-    return past ? { known: true, ...past, model: null } : { known: false, basis: 'auto' };
+    if (!past) return { known: false, basis: 'auto' };
+    return { ...past, known: true, model: null,
+      credits: { low: past.credits, typical: past.credits, high: past.credits } };
   }
   const model = findModel(modelId);
   if (!model) return { known: false, basis: 'unknown' };
-  const contextNow = contextTokensOf(sessionId);
-  if (effectiveRate(model) === 0) {
-    return { known: true, credits: 0, basis: planIncludes(model) ? 'plan' : 'free', model };
+  const rate = effectiveRate(model);
+  if (rate === 0) {
+    return { known: true, credits: { low: 0, typical: 0, high: 0 }, basis: planIncludes(model) ? 'plan' : 'free', model };
   }
-  const guess = historyEstimate(sessionId, modelId, contextNow)
-    || COST.fromModelPrice({ rate: effectiveRate(model), contextTokens: contextNow, promptText });
-  return guess ? { known: true, ...guess, model } : { known: false, basis: 'unknown' };
+  if (!answer) return { known: false, basis: 'asking' };
+  return { known: true, credits: COST.priceOf(answer.billed_tokens, rate), basis: 'messages', model, answer };
 }
 
-// The smartest models that cost less than this one. Plan-covered models count
-// as free, so they come out on top when the plan includes something good.
-function cheaperAlternatives(model, limit = 2) {
-  return COST.rankAlternatives(S.models, model, effectiveRate, limit);
+// Where the numbers come from, in words.
+function estimateBasis(estimate) {
+  if (estimate.basis === 'history') {
+    return `Estimated from this session's last ${estimate.runs === 1 ? 'run' : `${estimate.runs} runs`}.`;
+  }
+  const { messages = 0, in_this_chat: here = 0 } = estimate.answer.based_on || {};
+  if (messages < 5) return 'Estimated from similar messages of other users, because you have few of your own yet.';
+  return `Estimated from your last ${messages} messages${here ? `, ${here} of them in this session` : ''}.`;
 }
 
 // The pill beside the model button: what this run looks likely to cost. It
@@ -206,70 +237,105 @@ function cheaperAlternatives(model, limit = 2) {
 function updateCostHint() {
   const pill = $('costPill');
   if (!pill) return;
-  const estimate = estimateRun({
-    sessionId: S.current, modelId: S.model, promptText: $('prompt').value,
-  });
-  // Nothing to say yet: Auto before its first run, or a model we do not know.
+  const about = { sessionId: S.current, modelId: S.model, promptText: $('prompt').value };
+  const model = about.modelId && about.modelId !== 'auto' ? findModel(about.modelId) : null;
+  if (model && effectiveRate(model) && runSize.key !== runSizeQuestion(about)) {
+    clearTimeout(runSize.timer);
+    runSize.timer = setTimeout(() => loadRunSize(about).then((answer) => { if (answer) drawCostHint(); }), RUN_SIZE_PAUSE);
+  }
+  drawCostHint();
+}
+
+function drawCostHint() {
+  const pill = $('costPill');
+  const estimate = estimateRun({ sessionId: S.current, modelId: S.model });
+  // Nothing to say yet: Auto before its first run, a model we do not know, or
+  // no answer from the server.
   if (!estimate.known) {
     pill.hidden = true;
     return;
   }
-  const n = roundCredits(estimate.credits);
   pill.hidden = false;
-  pill.classList.toggle('high', estimate.credits >= WARN_CREDITS);
+  pill.classList.toggle('high', estimate.credits.high >= WARN_CREDITS);
   // The pill is a price and nothing else. A word like "Included" took the place
   // of the number, which is the one thing this is here to say.
-  if (!estimate.credits) {
+  if (!estimate.credits.high) {
     pill.textContent = '0 cr';
     pill.title = estimate.basis === 'plan'
       ? 'Your plan covers this model: this run costs no credits.'
       : 'A free model: this run costs no credits.';
     return;
   }
-  pill.textContent = n < 1 ? '≈ <1 cr' : `≈ ${fmtNum(n)} cr`;
-  pill.title = `${estimate.basis === 'history'
-    ? `A rough estimate from this session's last ${estimate.runs === 1 ? 'run' : `${estimate.runs} runs`}`
-    : `A rough estimate from the model's price and a run of about ${ASSUMED_STEPS} steps`}`
-    + ', scaled to how long the conversation is now. The real cost depends on how much '
-    + 'work the agent does.';
+  const weekly = estimate.answer && estimate.answer.weekly_total;
+  pill.textContent = `≈ ${COST.range(estimate.credits)} cr`;
+  pill.title = `This run will probably use ${COST.range(estimate.credits)} credits`
+    + `${weekly ? ` (${COST.percent(estimate.credits, weekly)} of your week)` : ''}. ${estimateBasis(estimate)}`;
 }
 
-// Above the threshold, offer the smartest cheaper models before spending.
+// A button has no room for the effort: "Claude Opus 5.6", not "... High".
+const shortName = (model) => (model.family && model.family.name) || model.name;
+
+// The weekly quota as a bar: used already, this run, and what it can reach.
+function costQuota(estimate) {
+  const answer = estimate.answer;
+  if (!answer) return null;
+  const { weekly_total: total, weekly_remaining: left, credits: balance } = answer;
+  const box = el('div', 'cost-quota');
+  if (!total) {
+    if (balance == null) return null;
+    box.append(el('div', 'cost-left', `You have ${fmtNum(balance)} credits.`));
+    return box;
+  }
+  const width = (n) => Math.min(100, Math.max(0, (n / total) * 100));
+  const used = width(total - left);
+  const low = Math.min(width(estimate.credits.low), 100 - used);
+  const more = Math.min(width(estimate.credits.high - estimate.credits.low), 100 - used - low);
+  const share = el('div', 'cost-share');
+  share.append(el('strong', null, COST.percent(estimate.credits, total)), ' of your weekly quota');
+  const bar = el('div', 'cost-bar');
+  bar.setAttribute('aria-hidden', 'true');
+  for (const [name, size] of [['used', used], ['low', low], ['high', more]]) {
+    const part = el('i', name);
+    part.style.width = `${size}%`;
+    bar.append(part);
+  }
+  box.append(share, bar, el('div', 'cost-left',
+    `${fmtNum(Math.round(left))} of ${fmtNum(Math.round(total))} credits left this week`
+    + `${estimate.credits.high >= left ? '. This run can use all of them.' : ''}`));
+  return box;
+}
+
+// Above the threshold, offer an included model before spending.
 // Resolves 'send', 'cancel', or a model id to switch to and then send.
-function costDialog({ estimate, alternatives }) {
+function costDialog({ estimate, included, paid }) {
   return new Promise((resolve) => {
     const overlay = el('div', 'overlay confirm-overlay');
     const modal = el('div', 'modal cost-modal');
     modal.setAttribute('role', 'alertdialog');
-    const credits = roundCredits(estimate.credits);
-    modal.append(el('h2', 'confirm-title', `This run could cost about ${fmtNum(credits)} credits`));
-    const runs = estimate.runs === 1 ? 'run' : `${estimate.runs} runs`;
-    const why = estimate.basis === 'history'
-      ? `Based on what this session's last ${runs} cost${estimate.model ? ` on ${modelLabel(estimate.model.id)}` : ''}, `
-        + 'and how long the conversation has grown.'
-      : `Based on ${modelLabel(estimate.model.id)}'s price and a run of about ${ASSUMED_STEPS} steps.`;
-    const pickOne = estimate.model ? '' : ' Choose a model instead of Auto to see cheaper ones suggested here.';
-    modal.append(el('p', 'confirm-text',
-      `${why} The real cost depends on how much work the agent does.${pickOne}`));
+    modal.append(el('h2', 'confirm-title', `This run could use ${COST.range(estimate.credits)} credits`));
+    const quota = costQuota(estimate);
+    if (quota) modal.append(quota);
+    const score = estimate.model && estimate.model.intelligence_index;
+    const on = estimate.model
+      ? `On ${estimate.model.name}${score ? ` (intelligence ${score}/100)` : ''}. ` : '';
+    const note = estimate.model ? 'About 1 in 4 such runs uses more.'
+      : 'The real cost depends on how much work the agent does. Choose a model instead of Auto to see cheaper ones here.';
+    modal.append(el('p', 'confirm-text', `${on}${estimateBasis(estimate)} ${note}`));
 
-    if (alternatives.length) {
-      modal.append(el('div', 'cost-lead', alternatives.length === 1
-        ? 'A cheaper model that is nearly as capable:'
-        : 'Cheaper models that are nearly as capable:'));
+    const main = included || paid;
+    if (main) {
+      modal.append(el('div', 'cost-lead', 'Send it with a cheaper model'));
       const list = el('div', 'cost-options');
-      for (const alt of alternatives) {
-        const row = el('button', 'menu-item cost-option');
-        const main = el('div', 'mi-main');
+      for (const alt of [included, paid].filter(Boolean)) {
+        const row = el('button', `menu-item cost-option${alt === included ? ' included' : ''}`);
+        const text = el('div', 'mi-main');
         // The same run, priced at this model instead: the whole point is the gap.
-        const ownRate = effectiveRate(estimate.model);
-        const would = ownRate ? roundCredits(estimate.credits * (effectiveRate(alt) / ownRate)) : null;
-        const less = ownRate ? Math.round((1 - effectiveRate(alt) / ownRate) * 100) : 0;
-        main.append(
-          el('div', 'mi-name', alt.name),
-          el('div', 'mi-sub', would == null ? alt.id
-            : `≈ ${fmtNum(would)} credits instead of ${fmtNum(roundCredits(estimate.credits))} — ${less}% less`),
-        );
-        row.append(main, modelColumns(
+        const price = COST.priceOf(estimate.answer.billed_tokens, effectiveRate(alt));
+        const less = Math.round((1 - effectiveRate(alt) / effectiveRate(estimate.model)) * 100);
+        text.append(el('div', 'mi-name', alt.name), el('div', 'mi-sub', price.high
+          ? `≈ ${COST.range(price)} credits instead of ${COST.range(estimate.credits)} — ${less}% less`
+          : 'Included in your plan: 0 credits'));
+        row.append(text, modelColumns(
           alt.supports_vision,
           alt.intelligence_index || 0,
           planIncludes(alt) ? includedPill() : creditRange([alt]),
@@ -282,9 +348,14 @@ function costDialog({ estimate, alternatives }) {
     }
 
     const cancel = el('button', 'btn', 'Cancel');
-    const send = el('button', 'btn primary', 'Send anyway');
+    const send = el('button', 'btn', estimate.model ? `Stay with ${shortName(estimate.model)}` : 'Send anyway');
     const actions = el('div', 'modal-actions');
     actions.append(el('div', 'bar-spacer'), cancel, send);
+    const primary = main ? el('button', 'btn primary', `Send with ${shortName(main)}`) : null;
+    if (primary) {
+      primary.addEventListener('click', () => close(main.id));
+      actions.append(primary);
+    }
     modal.append(actions);
     overlay.append(modal);
 
@@ -304,22 +375,39 @@ function costDialog({ estimate, alternatives }) {
     send.addEventListener('click', () => close('send'));
     overlay.addEventListener('mousedown', (event) => { if (event.target === overlay) close('cancel'); });
     document.body.append(overlay);
-    setTimeout(() => send.focus(), 0);
+    setTimeout(() => (primary || cancel).focus(), 0);
   });
+}
+
+// Whether a model can take this run: the pictures attached to it, and a
+// conversation of this size.
+function fitsRun(model, sessionId) {
+  const pictures = S.attachments.some((a) => a.kind === 'image');
+  if (pictures && !model.supports_vision) return false;
+  return !model.context_window || contextTokensOf(sessionId) < model.context_window * 0.9;
 }
 
 /** False when the person decided not to send after seeing the price. */
 async function clearedToSpend(sessionId, promptText) {
-  const estimate = estimateRun({ sessionId, modelId: S.model, promptText });
-  if (!estimate.known || estimate.credits < WARN_CREDITS) return true;
+  const about = { sessionId, modelId: S.model, promptText };
+  const model = S.model && S.model !== 'auto' ? findModel(S.model) : null;
+  let answer = null;
+  if (model) {
+    if (!effectiveRate(model)) return true;
+    // No answer in time, or none at all: the run starts. A guess made up here
+    // would warn about the wrong runs.
+    answer = await Promise.race([loadRunSize(about), new Promise((r) => { setTimeout(r, RUN_SIZE_WAIT, null); })]);
+  }
+  const estimate = estimateRun(about, answer);
+  if (!estimate.known || estimate.credits.high < WARN_CREDITS) return true;
   // On Auto there is no chosen model to be dearer than, so there is nothing to
   // recommend: the warning still stands, without a list.
-  const answer = await costDialog({
-    estimate, alternatives: estimate.model ? cheaperAlternatives(estimate.model) : [],
-  });
-  if (answer === 'cancel') return false;
-  if (answer !== 'send') {
-    chooseModel(answer);
+  const offers = estimate.model
+    ? COST.pickAlternatives(S.models, estimate.model, effectiveRate, (m) => fitsRun(m, sessionId)) : {};
+  const reply = await costDialog({ estimate, ...offers });
+  if (reply === 'cancel') return false;
+  if (reply !== 'send') {
+    chooseModel(reply);
     $('prompt').value = promptText;
     autosize();
   }

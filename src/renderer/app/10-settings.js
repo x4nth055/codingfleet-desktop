@@ -827,7 +827,9 @@ function renderSessionPrefs(body) {
   const modelRow = el('div', 'set-row stack');
   const modelText = el('div', 'set-text');
   modelText.append(el('div', 'set-title', 'Default AI model'),
-    el('div', 'set-desc', 'New sessions start on this model. You can still pick another one for each session.'));
+    el('div', 'set-desc', 'New sessions start on this model. You can still pick another one for each session.'
+      + (prefs.economy_start_model
+        ? ` Economy mode is on: new sessions start on ${modelLabel(prefs.economy_start_model)} for now.` : '')));
   const current = prefs.default_model || 'auto';
   const choose = (id) => {
     closeMenus();
@@ -951,13 +953,33 @@ function renderSessionPrefs(body) {
   capRow.append(capText, cap);
   body.append(capRow);
 
-  body.append(switchRow({
-    title: 'Economy mode',
-    desc: 'Spend fewer credits on long sessions: the conversation is compacted at 40% of your context limit '
-      + 'instead of 90%, so each tool round re-sends much less. Older details are summarized sooner.',
-    checked: prefs.economy_mode,
-    onChange: (on) => save({ economy_mode: on }),
-  }));
+  body.append(economyRow(prefs, save));
+}
+
+// Economy mode: the server decides from the account's use, or the person does.
+function economyRow(prefs, save) {
+  const row = el('div', 'set-row stack');
+  const text = el('div', 'set-text');
+  // Only a plan with included models has the daily decision.
+  const automatic = Boolean(S.credits && S.credits.plan && S.credits.plan.unlimited_models);
+  text.append(el('div', 'set-title', 'Economy mode'), el('div', 'set-desc',
+    `${automatic ? 'New sessions start on a model that your plan includes, at low effort, and you can pick another one. ' : ''}`
+    + 'Long sessions are compacted sooner and answers are shorter, so they use fewer credits.'
+    + `${automatic ? ' Automatic turns it on after days of heavy use, and off again after light use.' : ''}`));
+  const select = el('select', 'set-select');
+  select.setAttribute('aria-label', 'Economy mode');
+  const option = (value, label) => {
+    const item = el('option', null, label);
+    item.value = value;
+    select.append(item);
+  };
+  if (automatic) option('auto', `Automatic (${prefs.economy_mode ? 'on' : 'off'} now)`);
+  option('on', 'Always on');
+  option('off', automatic ? 'Always off' : 'Off');
+  select.value = prefs.economy || (prefs.economy_mode ? 'on' : 'off');
+  select.addEventListener('change', () => save({ economy: select.value }));
+  row.append(text, select);
+  return row;
 }
 
 // The app on this computer: notifications, sleep, shortcuts, updates, its log.
